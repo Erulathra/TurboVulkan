@@ -37,8 +37,7 @@ if (UNIX)
 endif ()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Headers)
-target_compile_definitions(${PROJECT_NAME} PUBLIC VULKAN_HPP_NO_EXCEPTIONS)
-target_compile_definitions(${PROJECT_NAME} PUBLIC VULKAN_HPP_DISPATCH_LOADER_DYNAMIC=1)
+target_link_libraries(${PROJECT_NAME} PRIVATE volk_headers)
 
 target_link_libraries(${PROJECT_NAME} PUBLIC glm::glm)
 target_compile_definitions(${PROJECT_NAME} PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)

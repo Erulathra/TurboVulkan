@@ -43,7 +43,7 @@ namespace Turbo
 			assetManager.UnloadMesh(mesh);
 		}
 
-		for (THandle<FTexture> texture : mLoadedTextures)
+		for (THandle<Texture> texture : mLoadedTextures)
 		{
 			assetManager.UnloadTexture(texture);
 		}

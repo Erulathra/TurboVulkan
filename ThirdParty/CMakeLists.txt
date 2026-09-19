@@ -2,17 +2,24 @@ include(CPM)
 
 add_subdirectory(STB)
 
-CPMAddPackage(GITHUB_REPOSITORY "fmtlib/fmt" GIT_TAG "12.2.0")
+# Vulkan related libs
 CPMAddPackage(GITHUB_REPOSITORY "KhronosGroup/Vulkan-Headers" GIT_TAG "v1.4.350")
-CPMAddPackage(GITHUB_REPOSITORY "Neargye/magic_enum" GIT_TAG "v0.9.8")
+CPMAddPackage(GITHUB_REPOSITORY "GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator" GIT_TAG "v3.4.0")
+
+CPMAddPackage(GITHUB_REPOSITORY "charles-lunarg/vk-bootstrap" GIT_TAG "v1.4.350")
+CPMAddPackage(GITHUB_REPOSITORY "zeux/volk" GIT_TAG "1.4.350")
+
 CPMAddPackage(GITHUB_REPOSITORY "gabime/spdlog" GIT_TAG "v1.15.3")
 CPMAddPackage(GITHUB_REPOSITORY "g-truc/glm" GIT_TAG "8f6213d" OPTIONS "GLM_ENABLE_SIMD_AVX2 ON")
-CPMAddPackage(GITHUB_REPOSITORY "charles-lunarg/vk-bootstrap" GIT_TAG "v1.4.350")
-CPMAddPackage(GITHUB_REPOSITORY "YaaZ/VulkanMemoryAllocator-Hpp" GIT_TAG "v3.3.0+3")
-CPMAddPackage(GITHUB_REPOSITORY "spnda/dds_image" GIT_TAG "6af8726")
 CPMAddPackage(GITHUB_REPOSITORY "wolfpld/tracy" GIT_TAG "v0.12.2" OPTIONS "TRACY_ON_DEMAND ON")
 CPMAddPackage(GITHUB_REPOSITORY "spnda/fastgltf" GIT_TAG "v0.9.0")
+
+# Libs i want to remove
+CPMAddPackage(GITHUB_REPOSITORY "fmtlib/fmt" GIT_TAG "12.2.0")
+CPMAddPackage(GITHUB_REPOSITORY "Neargye/magic_enum" GIT_TAG "v0.9.8")
+CPMAddPackage(GITHUB_REPOSITORY "spnda/dds_image" GIT_TAG "6af8726")
 CPMAddPackage(GITHUB_REPOSITORY "skypjack/entt" GIT_TAG "v3.16.0")
+#end
 
 CPMAddPackage(
    GITHUB_REPOSITORY "libsdl-org/SDL"

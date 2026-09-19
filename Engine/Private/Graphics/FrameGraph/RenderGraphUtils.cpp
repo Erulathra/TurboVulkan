@@ -11,10 +11,13 @@ namespace Turbo
 		pass->WriteTexture(texture);
 
 		pass->mExecutePass.BindLambda(
-			[texture, color](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+			[texture, color](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 			{
-				const THandle<FTexture> handle = resources.GetTexture(texture);
-				cmd.ClearImage(handle, color, vk::ImageLayout::eTransferDstOptimal);
+				cmd.ClearImage({
+					.textureHandle = resources.GetTexture(texture),
+					.color = color,
+					.layout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+				});
 			}
 		);
 	}
@@ -34,18 +37,23 @@ namespace Turbo
 		pass->WriteTexture(dstTexture);
 
 		pass->mExecutePass.BindLambda(
-			[srcTexture, dstTexture](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+			[srcTexture, dstTexture](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 			{
-				const THandle<FTexture> srcHandle = resources.GetTexture(srcTexture);
-				const THandle<FTexture> dstHandle = resources.GetTexture(dstTexture);
+				const THandle<Texture> srcHandle = resources.GetTexture(srcTexture);
+				const THandle<Texture> dstHandle = resources.GetTexture(dstTexture);
 
-				const FTexture* colorTex= gpu->AccessTexture(srcHandle);
-				const FTexture* presentTex= gpu->AccessTexture(dstHandle);
+				const Texture* colorTex = gpu->AccessTexture(srcHandle);
+				const Texture* presentTex = gpu->AccessTexture(dstHandle);
 
 				const FRect2DInt srcRect = FRect2DInt::FromSize(colorTex->GetSize2D());
 				const FRect2DInt dstRect = FRect2DInt::FromSize(presentTex->GetSize2D());
 
-				cmd.BlitImage(srcHandle, srcRect, dstHandle, dstRect);
+				cmd.BlitImage({
+					.src = srcHandle,
+					.srcRect = srcRect,
+					.dst = dstHandle,
+					.dstRect = dstRect,
+				});
 			}
 		);
 	}
@@ -53,8 +61,8 @@ namespace Turbo
 	void RenderGraphUtils::AddFillBufferPass(
 		RenderGraph* renderGraph,
 		FRGResourceHandle srcBuffer,
-		FDeviceSize offset,
-		FDeviceSize size,
+		DeviceSize offset,
+		DeviceSize size,
 		u32 value
 	)
 	{
@@ -70,9 +78,9 @@ namespace Turbo
 		pass->WriteBuffer(srcBuffer);
 
 		pass->mExecutePass.BindLambda(
-			[=](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+			[=](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 			{
-				const THandle<FBuffer> srcHandle = resources.GetBuffer(srcBuffer);
+				const THandle<Buffer> srcHandle = resources.GetBuffer(srcBuffer);
 				cmd.FillBuffer(srcHandle, offset, size, value);
 			}
 		);

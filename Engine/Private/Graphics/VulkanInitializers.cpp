@@ -2,182 +2,87 @@
 #include "Graphics/VulkanHelpers.h"
 
 namespace Turbo {
-	vk::CommandPoolCreateInfo VulkanInitializers::CommandPoolCreateInfo(u32 queueFamilyIndex, vk::CommandPoolCreateFlags flags)
+	VkCommandPoolCreateInfo VkInit::CommandPoolCreateInfo(u32 queueFamilyIndex, VkCommandPoolCreateFlags flags)
 	{
-		vk::CommandPoolCreateInfo result{};
-		result.setPNext(nullptr);
-
-		result.setQueueFamilyIndex(queueFamilyIndex);
-		result.setFlags(flags);
-
-		return result;
+		return {
+		   .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+			.pNext = nullptr,
+			.flags = flags,
+			.queueFamilyIndex = queueFamilyIndex,
+		};
 	}
 
-	vk::CommandBufferAllocateInfo VulkanInitializers::BufferAllocateInfo(const vk::CommandPool& commandPool, u32 bufferCount)
+	VkCommandBufferAllocateInfo VkInit::CommandBufferAllocateInfo(VkCommandPool vkCommandPool)
 	{
-		vk::CommandBufferAllocateInfo result{};
-		result.setPNext(nullptr);
-
-		result.setCommandPool(commandPool);
-		result.setCommandBufferCount(bufferCount);
-		result.setLevel(vk::CommandBufferLevel::ePrimary);
-
-		return result;
+		return {
+		   .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+			.pNext = nullptr,
+			.commandPool = vkCommandPool,
+			.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+			.commandBufferCount = 1,
+		};
 	}
 
-	vk::FenceCreateInfo VulkanInitializers::FenceCreateInfo(vk::FenceCreateFlags flags)
+	VkFenceCreateInfo VkInit::FenceCreateInfo(VkFenceCreateFlags flags)
 	{
-		vk::FenceCreateInfo result{};
-		result.pNext = nullptr;
-
-		result.setFlags(flags);
-
-		return result;
+		return {
+   		.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+   		.pNext = nullptr,
+   		.flags = flags,
+		};
 	}
 
-	vk::SemaphoreCreateInfo VulkanInitializers::SemaphoreCreateInfo(vk::SemaphoreCreateFlags flags)
+	VkSemaphoreCreateInfo VkInit::SemaphoreCreateInfo(VkSemaphoreCreateFlags flags)
 	{
-		vk::SemaphoreCreateInfo result{};
-		result.pNext = nullptr;
-
-		result.setFlags(flags);
-
-		return result;
+		return {
+   		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
+   		.pNext = nullptr,
+   		.flags = flags,
+		};
 	}
 
-	vk::ImageSubresourceRange VulkanInitializers::ImageSubresourceRange(vk::ImageAspectFlags aspectMask)
+	VkImageSubresourceRange VkInit::ImageSubresourceRange(VkImageAspectFlags aspectMask)
 	{
-		vk::ImageSubresourceRange result{};
-		result.setAspectMask(aspectMask);
-		result.setBaseMipLevel(0);
-		result.setLevelCount(vk::RemainingMipLevels);
-		result.setBaseArrayLayer(0);
-		result.setLayerCount(vk::RemainingArrayLayers);
-
-		return result;
+		return {
+   		.aspectMask = aspectMask,
+   		.levelCount = VK_REMAINING_MIP_LEVELS,
+   		.layerCount = VK_REMAINING_ARRAY_LAYERS,
+		};
 	}
 
-	vk::SemaphoreSubmitInfo VulkanInitializers::SemaphoreSubmitInfo(vk::Semaphore signalSemaphore, vk::PipelineStageFlags2 stageMask)
+	VkSemaphoreSubmitInfo VkInit::SemaphoreSubmitInfo(VkSemaphore signalSemaphore, VkPipelineStageFlags2 stageMask)
 	{
-		vk::SemaphoreSubmitInfo result{};
-		result.setPNext(nullptr);
-		result.setSemaphore(signalSemaphore);
-		result.setStageMask(stageMask);
-		result.setDeviceIndex(0);
-		result.setValue(1);
-
-		return result;
+		return {
+			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+			.pNext = nullptr,
+			.semaphore = signalSemaphore,
+			.stageMask = stageMask,
+		};
 	}
 
-	vk::CommandBufferSubmitInfo VulkanInitializers::CommandBufferSubmitInfo(vk::CommandBuffer commandBuffer)
+	VkCommandBufferSubmitInfo VkInit::CommandBufferSubmitInfo(VkCommandBuffer commandBuffer)
 	{
-		vk::CommandBufferSubmitInfo result{};
-		result.setPNext(nullptr);
-		result.setCommandBuffer(commandBuffer);
-		result.setDeviceMask(0);
-
-		return result;
+		return {
+   		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
+   		.pNext = nullptr,
+   		.deviceMask = 0,
+		};
 	}
 
-	vk::SubmitInfo2 VulkanInitializers::SubmitInfo(const vk::CommandBufferSubmitInfo& commandBuffer, const vk::SemaphoreSubmitInfo* signalSemaphore, const vk::SemaphoreSubmitInfo* waitSemaphore)
+	VkSubmitInfo2 VkInit::SubmitInfo(const VkCommandBufferSubmitInfo& commandBuffer, const VkSemaphoreSubmitInfo* signalSemaphore, const VkSemaphoreSubmitInfo* waitSemaphore)
 	{
-		vk::SubmitInfo2 result = {};
-		result.setPNext(nullptr);
+	   const u32 signalSemaphoreCount = signalSemaphore ? 1 : 0;
+	   const u32 waitSemaphoreCount = waitSemaphore ? 1 : 0;
 
-		result.setSignalSemaphoreInfoCount(signalSemaphore ? 1 : 0);
-		result.setPSignalSemaphoreInfos(signalSemaphore);
-		result.setWaitSemaphoreInfoCount(waitSemaphore ? 1 : 0);
-		result.setPWaitSemaphoreInfos(waitSemaphore);
-
-		result.setCommandBufferInfoCount(1);
-		result.setPCommandBufferInfos(&commandBuffer);
-
-		return result;
-	}
-
-	vk::PresentInfoKHR VulkanInitializers::PresentInfo(const vk::SwapchainKHR& swapChain, const vk::Semaphore& waitSemaphore, const u32& imageIndex)
-	{
-		vk::PresentInfoKHR result{};
-		result.setPNext(nullptr);
-
-		result.setSwapchains({swapChain});
-		result.setWaitSemaphores({waitSemaphore});
-		result.setImageIndices({imageIndex});
-
-		return result;
-	}
-
-	vk::ImageCreateInfo VulkanInitializers::Image2DCreateInfo(vk::Format format, vk::ImageUsageFlags usageFlags, vk::Extent2D extent, bool bCpuReadback)
-	{
-		vk::ImageCreateInfo createInfo{};
-		createInfo.setPNext(nullptr);
-
-		createInfo.setImageType(vk::ImageType::e2D);
-
-		createInfo.setFormat(format);
-		createInfo.setExtent({extent.width, extent.height, 1});
-
-		// No mips and single texture by default
-		createInfo.setMipLevels(1);
-		createInfo.setArrayLayers(1);
-
-		// Disable multi sampling by default
-		createInfo.setSamples(vk::SampleCountFlagBits::e1);
-
-		createInfo.setTiling(bCpuReadback ? vk::ImageTiling::eLinear : vk::ImageTiling::eOptimal);
-
-		createInfo.setUsage(usageFlags);
-
-		return createInfo;
-	}
-
-	vk::ImageViewCreateInfo VulkanInitializers::ImageView2DCreateInfo(vk::Format format, const vk::Image& image, vk::ImageAspectFlags imageAspect)
-	{
-		vk::ImageViewCreateInfo createInfo{};
-		createInfo.setPNext(nullptr);
-
-		createInfo.setViewType(vk::ImageViewType::e2D);
-
-		createInfo.setFormat(format);
-		createInfo.setImage(image);
-
-		vk::ImageSubresourceRange subresourceRange;
-		subresourceRange.setAspectMask(imageAspect);
-		subresourceRange.setBaseMipLevel(0);
-		subresourceRange.setLevelCount(1);
-		subresourceRange.setBaseArrayLayer(0);
-		subresourceRange.setLayerCount(1);
-
-		createInfo.setSubresourceRange(subresourceRange);
-
-		return createInfo;
-	}
-
-	vk::RenderingAttachmentInfo VulkanInitializers::AttachmentInfo(const vk::ImageView& imageView, vk::ClearValue* clearValue, vk::ImageLayout imageLayout)
-	{
-		vk::RenderingAttachmentInfo attachmentInfo{};
-		attachmentInfo.setImageView(imageView);
-		attachmentInfo.setImageLayout(imageLayout);
-		attachmentInfo.setLoadOp(clearValue ? vk::AttachmentLoadOp::eClear : vk::AttachmentLoadOp::eLoad);
-		attachmentInfo.setStoreOp(vk::AttachmentStoreOp::eStore);
-
-		if (clearValue)
-		{
-			attachmentInfo.setClearValue(*clearValue);
-		}
-
-		return attachmentInfo;
-	}
-
-	vk::RenderingInfo VulkanInitializers::RenderingInfo(const glm::uvec2& imgSize, const vk::RenderingAttachmentInfo* colorAttachment, const vk::RenderingAttachmentInfo* depthAttachment, const vk::RenderingAttachmentInfo* stencilAttachment)
-	{
-		vk::RenderingInfo renderInfo{};
-		renderInfo.setRenderArea(vk::Rect2D(vk::Offset2D{0, 0}, VulkanConverters::ToExtent2D(imgSize)));
-		renderInfo.setLayerCount(1);
-		renderInfo.setColorAttachments({*colorAttachment});
-		renderInfo.setPDepthAttachment(depthAttachment);
-		renderInfo.setPStencilAttachment(stencilAttachment);
-
-		return renderInfo;
+		return {
+			.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+			.pNext = nullptr,
+			.waitSemaphoreInfoCount = waitSemaphoreCount,
+			.pWaitSemaphoreInfos = waitSemaphore,
+			.commandBufferInfoCount = 0,
+			.pCommandBufferInfos = &commandBuffer,
+			.signalSemaphoreInfoCount = signalSemaphoreCount,
+			.pSignalSemaphoreInfos = signalSemaphore,
+		};
 	}
 } // Turbo

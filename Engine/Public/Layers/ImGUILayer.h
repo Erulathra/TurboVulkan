@@ -5,7 +5,7 @@ union SDL_Event;
 
 namespace Turbo
 {
-   struct FTexture;
+   struct Texture;
    struct FRGResourceHandle;
    struct ImGuiLayer;
    struct RenderGraph;
@@ -13,8 +13,8 @@ namespace Turbo
 
 namespace ImGui
 {
-	using FTextureId = u32;
-	void Texture(Turbo::GPUDevice* gpu, Turbo::ImGuiLayer* imguiLayer, Turbo::THandle<Turbo::FTexture> textureHandle);
+	using TextureId = u32;
+	void Texture(Turbo::GPUDevice* gpu, Turbo::ImGuiLayer* imguiLayer, Turbo::THandle<Turbo::Texture> textureHandle);
 }
 
 namespace Turbo
@@ -25,9 +25,9 @@ namespace Turbo
 
    struct ImGuiTexture
 	{
-		THandle<FTexture> mTexture;
+		THandle<Texture> mTexture;
 		FRGResourceHandle mRGTexture = {};
-		vk::DescriptorSet mDescriptorSet = {};
+		VkDescriptorSet mDescriptorSet = {};
 	};
 
 	struct ImGuiLayer
@@ -36,7 +36,7 @@ namespace Turbo
    	std::vector<ImGuiTexture> mTextures;
 
       /* Public api */
-		ImGuiTexture& FindOrRegisterTexture(THandle<FTexture> textureHandle);
+		ImGuiTexture& FindOrRegisterTexture(THandle<Texture> textureHandle);
 
 		/** Service Api */
 		void Init(Engine* engine);

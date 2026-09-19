@@ -15,13 +15,13 @@ DECLARE_LOG_CATEGORY(LogRenderGraph, Info, Display)
 namespace Turbo
 {
 	struct FRenderResources;
-	class FCommandBuffer;
+	class CommandBuffer;
 	class GPUDevice;
 	struct FRGPassInfo;
 	struct RenderGraph;
-	struct FTexture;
+	struct Texture;
 
-	DECLARE_DELEGATE(FRGExecutePassDelegate, GPUDevice* /*gpu*/, FCommandBuffer& /*cmd*/, FRenderResources& /*resources*/);
+	DECLARE_DELEGATE(FRGExecutePassDelegate, GPUDevice* /*gpu*/, CommandBuffer& /*cmd*/, FRenderResources& /*resources*/);
 
 	struct FRGPassInfo
 	{
@@ -77,17 +77,17 @@ namespace Turbo
 
 	struct FRenderResources
 	{
-      THandle<FDescriptorSet> mDescriptorSet = {};
-      std::vector<THandle<FTexture>> mTextures;
-      std::vector<THandle<FBuffer>> mBuffers;
+      VkDescriptorSet mDescriptorSet = {};
+      std::vector<THandle<Texture>> mTextures;
+      std::vector<THandle<Buffer>> mBuffers;
 
-      THandle<FTexture> GetTexture(FRGResourceHandle handle)
+      THandle<Texture> GetTexture(FRGResourceHandle handle)
       {
          TURBO_CHECK(handle.IsValid() && handle.GetType() == ERGResourceType::Texture && handle.GetIndex() < mTextures.size())
          return mTextures[handle.GetIndex()];
       }
 
-      THandle<FBuffer> GetBuffer(FRGResourceHandle handle)
+      THandle<Buffer> GetBuffer(FRGResourceHandle handle)
       {
          TURBO_CHECK(handle.IsValid() && handle.GetType() == ERGResourceType::Buffer && handle.GetIndex() < mBuffers.size())
          return mBuffers[handle.GetIndex()];
@@ -96,7 +96,7 @@ namespace Turbo
 
 	struct RenderGraph
 	{
-		static constexpr u32 kPerFrameStackSize = 64 * Memory::kMebi;
+		static constexpr u32 kPerFrameArenaSize = 64 * Memory::kMebi;
 		static constexpr u32 kBufferAddressTableSize = 1024;
 		static constexpr u32 kTextureBindingTableSize = 1024;
 
@@ -119,16 +119,10 @@ namespace Turbo
 		using FRGPassBufferBarriers = std::vector<FRGBufferMemoryBarrier>;
 		std::vector<FRGPassBufferBarriers> mPerPassBufferBarriers;
 
-		/* Render graph Resources */
-		THandle<FDescriptorPool> mDescriptorPool;
-		THandle<FDescriptorSetLayout> mDescriptorSetLayout;
-		std::array<THandle<FDescriptorSet>, kMaxFramesInFlight> mDescriptorSets;
-
 		/* Allocator */
-		FArenaAllocator mAllocator = FArenaAllocator(kPerFrameStackSize);
+		FArenaAllocator mAllocator = FArenaAllocator(kPerFrameArenaSize);
 
 		/* API */
-
 		DELETE_COPY(RenderGraph)
 		RenderGraph() = default;
 
@@ -137,13 +131,13 @@ namespace Turbo
 
 		/* Texture related methods */
 		[[nodiscard]] FRGResourceHandle CreateTexture(const FRGTextureInfo& textureInfo);
-		FRGResourceHandle RegisterExternalTexture(THandle<FTexture> texture, ETextureLayout initLayout);
-		FRGResourceHandle RegisterExternalTexture(THandle<FTexture> textureHandle, ETextureLayout initLayout, ETextureLayout finalLayout);
+		FRGResourceHandle RegisterExternalTexture(THandle<Texture> texture, ETextureLayout initLayout);
+		FRGResourceHandle RegisterExternalTexture(THandle<Texture> textureHandle, ETextureLayout initLayout, ETextureLayout finalLayout);
 		[[nodiscard]] FRGTextureInfo GetTextureInfo(FRGResourceHandle resourceHandle) const;
 
 		/* Buffer related methods */
 		[[nodiscard]] FRGResourceHandle CreateBuffer(const FRGBufferInfo& bufferInfo);
-		FRGResourceHandle RegisterExternalBuffer(THandle<FBuffer> buffer);
+		FRGResourceHandle RegisterExternalBuffer(THandle<Buffer> buffer);
 		void QueueBufferUpload(const FRGBufferUpload& bufferUpload);
 		[[nodiscard]] std::tuple<FRGResourceHandle, void* /*intermediatePtr */> CreateAndQueueBufferUpload(const FCreateAndUploadBuffer& createAndUploadBuffer);
 		[[nodiscard]] FRGBufferInfo GetBufferInfo(FRGResourceHandle resourceHandle) const;
@@ -164,19 +158,16 @@ namespace Turbo
 		void CompileBufferSynchronization();
 
 		/* Execution */
-		void Execute(GPUDevice* gpu, FCommandBuffer& cmd);
+		void Execute(GPUDevice* gpu, CommandBuffer& cmd);
 		void Reset();
 
 		/* Stack allocation Interface */
-		[[nodiscard]] void* Allocate(SizeType numBytes) { return Memory::Allocate(&mAllocator, numBytes); }
+		void* Allocate(SizeType numBytes) { return Memory::Allocate(&mAllocator, numBytes); }
 
 		template <typename PODType>
-		[[nodiscard]] PODType* AllocatePOD() { return Memory::Allocate<PODType>(&mAllocator); }
+		PODType* AllocatePOD() { return Memory::Allocate<PODType>(&mAllocator); }
 
 		template <typename PODType>
-		[[nodiscard]] PODType* AllocatePOD(SizeType num) { return Memory::Allocate<PODType>(&mAllocator, num); }
-
-		/* Other */
-		[[nodiscard]] vk::Format GetTextureFormat(FRGResourceHandle resourceHandle) const;
+		PODType* AllocatePOD(SizeType num) { return Memory::Allocate<PODType>(&mAllocator, num); }
 	};
 } // Turbo

@@ -8,14 +8,14 @@ namespace Turbo
 {
 	namespace
 	{
-		THandle<FSampler> gDefaultLinearSampler;
-		THandle<FSampler> gDefaultNearestNeighbourSampler;
+		THandle<Sampler> gDefaultLinearSampler;
+		THandle<Sampler> gDefaultNearestNeighbourSampler;
 
-		THandle<FTexture> gWhiteTexture;
-		THandle<FTexture> gBlackTexture;
-		THandle<FTexture> gPlaceholderTexture;
-		THandle<FTexture> gORMPlaceholderTexture;
-		THandle<FTexture> gFlatNormalMapTexture;
+		THandle<Texture> gWhiteTexture;
+		THandle<Texture> gBlackTexture;
+		THandle<Texture> gPlaceholderTexture;
+		THandle<Texture> gORMPlaceholderTexture;
+		THandle<Texture> gFlatNormalMapTexture;
 
 		THandle<FMesh> gPlaceholderMesh;
 	}
@@ -25,9 +25,9 @@ namespace Turbo
 		void InitEngineMaterials(GPUDevice* gpu)
 		{
 			FMaterialManager& materialManager = entt::locator<FMaterialManager>::value();
-			FPipelineBuilder graphicsPipelineBuilder = FMaterialManager::CreateOpaquePipeline("OpaqueBasePass.slang");
+			PipelineBuilder graphicsPipelineBuilder = FMaterialManager::CreateOpaquePipeline("OpaqueBasePass.slang");
 
-			FPipelineBuilder depthPipelineBuilder = FMaterialManager::CreateDepthPrepassPipeline("DepthPrepass.slang");
+			PipelineBuilder depthPipelineBuilder = FMaterialManager::CreateDepthPrepassPipeline("DepthPrepass.slang");
 			const THandle<FMaterial> basePassMat = materialManager.CreateMaterial(FMaterialBuilder{
 				.mGraphicsPipeline = &graphicsPipelineBuilder,
 				.mDepthOnlyPipeline = &depthPipelineBuilder,
@@ -39,7 +39,7 @@ namespace Turbo
 
 			gpu->ImmediateSubmit(
 				FOnImmediateSubmit::CreateLambda(
-					[&](FCommandBuffer& cmd)
+					[&](CommandBuffer& cmd)
 					{
 						FBasePassMaterialData matData;
 						matData.mBaseColorSampler = gDefaultLinearSampler.GetIndex();
@@ -57,45 +57,45 @@ namespace Turbo
 	{
 		void InitEngineSamplers(GPUDevice* gpu)
 		{
-			FSamplerBuilder samplerBuilder = {};
-			samplerBuilder
-				.SetMinMagFilter(vk::Filter::eNearest, vk::Filter::eLinear)
-				.SetMipFilter(vk::SamplerMipmapMode::eLinear)
-				.SetName(FName("DefaultLinear"));
-			gDefaultLinearSampler = gpu->CreateSampler(samplerBuilder);
+			gDefaultLinearSampler = gpu->CreateSampler({
+   			.mMinFilter = EFilter::Nearest,
+   			.mMagFilter = EFilter::Linear,
+   			.mMipFilter = EMipFilter::Linear,
+   			.mName = FName("DefaultLinear")}
+			);
 
-			samplerBuilder
-				.SetMinMagFilter(vk::Filter::eNearest, vk::Filter::eNearest)
-				.SetMipFilter(vk::SamplerMipmapMode::eNearest)
-				.SetAddressUV(vk::SamplerAddressMode::eClampToEdge, vk::SamplerAddressMode::eClampToEdge)
-				.SetName(FName("DefaultNearestNeighbour"));
-			gDefaultNearestNeighbourSampler = gpu->CreateSampler(samplerBuilder);
+			gDefaultNearestNeighbourSampler = gpu->CreateSampler({
+      		.mMinFilter = EFilter::Nearest,
+      		.mMagFilter = EFilter::Nearest,
+      		.mMipFilter = EMipFilter::Linear,
+            .mAddressMode = ESamplerAddressMode::ClampToEdge,
+      		.mName = FName("NearestNeighbour")
+			});
 		}
 
 		void InitEngineTextures(GPUDevice* gpu)
 		{
-			FTextureBuilder textureBuilder = {};
-			textureBuilder
-				.Init(vk::Format::eR8G8B8A8Unorm, ETextureType::Texture2D)
-				.SetNumMips(1)
-				.SetSize(glm::uint3(1, 1, 1));
+			TextureBuilder textureBuilder = {
+			   .mFormat = VK_FORMAT_R8G8B8A8_UNORM,
+				.mType = ETextureType::Texture2D,
+			};
 
-			textureBuilder.SetName(FName("Engine::White"));
+			textureBuilder.mName = FName("Engine::White");
 			gWhiteTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 whiteBytes[]{0xff, 0xff, 0xff, 0xff};
 			gpu->UploadTextureUsingStagingBuffer(gWhiteTexture, whiteBytes);
 
-			textureBuilder.SetName(FName("Engine::Black"));
+			textureBuilder.mName = FName("Engine::Black");
 			gBlackTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 blackBytes[]{0x0, 0x0, 0x0, 0xff};
 			gpu->UploadTextureUsingStagingBuffer(gBlackTexture, blackBytes);
 
-			textureBuilder.SetName(FName("Engine::ORMPlaceholder"));
+			textureBuilder.mName = FName("Engine::ORMPlaceholder");
 			gORMPlaceholderTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 ormBytes[]{0xFF, 0xFF, 0xFF, 0xFF};
 			gpu->UploadTextureUsingStagingBuffer(gORMPlaceholderTexture, ormBytes);
 
-			textureBuilder.SetName(FName("Engine::FlatNormalMap"));
+			textureBuilder.mName = FName("Engine::FlatNormalMap");
 			gFlatNormalMapTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 flatNormalBytes[]{0x80, 0x80, 0xFF, 0xFF};
 			gpu->UploadTextureUsingStagingBuffer(gFlatNormalMapTexture, flatNormalBytes);
@@ -122,37 +122,37 @@ namespace Turbo
 			// assetManager.UnloadMesh(gPlaceholderMesh);
 		}
 
-		THandle<FSampler> GetDefaultLinearSampler()
+		THandle<Sampler> GetDefaultLinearSampler()
 		{
 			return gDefaultLinearSampler;
 		}
 
-		THandle<FSampler> GetDefaultNearestNeighbourSampler()
+		THandle<Sampler> GetDefaultNearestNeighbourSampler()
 		{
 			return gDefaultNearestNeighbourSampler;
 		}
 
-		THandle<FTexture> GetWhiteTexture()
+		THandle<Texture> GetWhiteTexture()
 		{
 			return gWhiteTexture;
 		}
 
-		THandle<FTexture> GetBlackTexture()
+		THandle<Texture> GetBlackTexture()
 		{
 			return gBlackTexture;
 		}
 
-		THandle<FTexture> GetPlaceholderTexture()
+		THandle<Texture> GetPlaceholderTexture()
 		{
 			return gPlaceholderTexture;
 		}
 
-		THandle<FTexture> GetORMPlaceholderTexture()
+		THandle<Texture> GetORMPlaceholderTexture()
 		{
 			return gORMPlaceholderTexture;
 		}
 
-		THandle<FTexture> GetFlatNormalMapTexture()
+		THandle<Texture> GetFlatNormalMapTexture()
 		{
 			return gFlatNormalMapTexture;
 		}

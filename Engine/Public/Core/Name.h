@@ -26,7 +26,7 @@ namespace Turbo
 		[[nodiscard]] bool IsNone() const;
 
 		[[nodiscard]] std::string_view ToString() const;
-		[[nodiscard]] ConstString ToCString() const;
+		[[nodiscard]] LiteralString ToCString() const;
 
 	private:
 		static void TryRegisterName(FName& outName, std::string_view sourceString);

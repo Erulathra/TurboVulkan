@@ -2,32 +2,27 @@
 
 #include "Core/DataStructures/Handle.h"
 #include "Graphics/GPUDevice.h"
-#include "Graphics/ResourceBuilders.h"
 #include "Graphics/Resources.h"
 
 namespace Turbo::SceneCullingCS
 {
 	struct FPushConstants
 	{
-		FDeviceAddress mViewData;
-		FDeviceAddress mDrawData;
-		FDeviceAddress mBounds;
+		DeviceAddress mViewData;
+		DeviceAddress mDrawData;
+		DeviceAddress mBounds;
 
-		FDeviceAddress mDrawIndirectCommand;
+		DeviceAddress mDrawIndirectCommand;
 
 		u32 mNumDraws;
 	};
 
-	inline THandle<FPipeline> CreatePipeline(GPUDevice* gpu)
+	inline THandle<Pipeline> CreatePipeline(GPUDevice* gpu)
 	{
-		FPipelineBuilder pipelineBuilder = {};
-		pipelineBuilder
-			.SetPushConstantType<FPushConstants>()
-			.SetName(FName("SceneCulling"));
-
-		pipelineBuilder.mShaderStateBuilder
-			.AddStage("SceneRendering/SceneCulling", vk::ShaderStageFlagBits::eCompute);
-
-		return gpu->CreatePipeline(pipelineBuilder);
+		return gpu->CreatePipeline({
+			.mShaderStateBuilder = {{FName("SceneRendering/SceneCulling"), VK_SHADER_STAGE_COMPUTE_BIT}},
+			.mPushConstantSize = sizeof(FPushConstants),
+			.mName = FName("SceneCulling"),
+		});
 	}
 }

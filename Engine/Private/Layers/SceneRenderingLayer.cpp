@@ -51,7 +51,7 @@ namespace Turbo
 	void SceneRenderingLayer::Init(Engine* engine)
 	{
 		mFrustumCullingPipeline = SceneCullingCS::CreatePipeline(engine->mGPU);
-		mToneMapperPipeline = ToneMapperPostProcess::CreatePipeline(engine->mRenderGraph->mDescriptorSetLayout, engine->mGPU);
+		mToneMapperPipeline = ToneMapperPostProcess::CreatePipeline(engine->mGPU);
 	}
 
 	void SceneRenderingLayer::Shutdown(Engine* engine)
@@ -230,7 +230,7 @@ namespace Turbo
 				};
 				drawIndirectBucket.mDrawBuffer = renderGraph->CreateBuffer(drawDataBufferInfo);
 
-				const FDeviceSize indirectCommandsBufferSize = sizeof(FIndirectDrawBufferHeader) + numDraws * sizeof(vk::DrawIndirectCommand);
+				const DeviceSize indirectCommandsBufferSize = sizeof(FIndirectDrawBufferHeader) + numDraws * sizeof(VkDrawIndirectCommand);
 				const FRGBufferInfo indirectCommandsBufferInfo = {
 					.mSize = indirectCommandsBufferSize,
 					.mBufferFlags = EBufferFlags::CreateMapped | EBufferFlags::StorageBuffer | EBufferFlags::IndirectBuffer,
@@ -271,7 +271,7 @@ namespace Turbo
 	{
       TRACE_ZONE_SCOPED()
 
-		std::vector<vk::AccelerationStructureInstanceKHR> instances;
+		std::vector<VkAccelerationStructureInstanceKHR> instances;
 		auto& registry = engine->mWorld->mRegistry;
 
 		GPUDevice* gpu = engine->mGPU;
@@ -300,23 +300,23 @@ namespace Turbo
 			TURBO_CHECK(transform != nullptr)
 
 			const FMesh* mesh = assetManager.AccessMesh(meshComp.mMesh);
-			const FAccelerationStructure* blas = gpu->AccessBLAS(mesh->mBlas);
+			const AccelerationStructure* blas = gpu->AccessBLAS(mesh->mBlas);
 
-			vk::AccelerationStructureInstanceKHR& instance = instances.emplace_back();
-			std::memcpy(instance.transform, glm::value_ptr(glm::transpose(*transform)), sizeof(vk::TransformMatrixKHR));
+			VkAccelerationStructureInstanceKHR& instance = instances.emplace_back();
+			std::memcpy(instance.transform.matrix, glm::value_ptr(glm::transpose(*transform)), sizeof(VkTransformMatrixKHR));
 			instance.mask = 0xFF; // all for now
 			instance.instanceCustomIndex = meshComp.mMesh.GetIndex();
 			instance.accelerationStructureReference = blas->mDeviceAddress;
 		}
 
 		const static FName tlasName{"SceneTLAS"};
-		FTLASBuilder tlasBuilder = {
+		TLASBuilder tlasBuilder = {
 			.mNumInstances = static_cast<u32>(instances.size()),
 			.mName = tlasName
 		};
-		const FAccelerationStructureSizeInfo& tlasSizeInfo = gpu->CalculateTLASSize(tlasBuilder);
+		const AccelerationStructureSizeInfo& tlasSizeInfo = gpu->CalculateTLASSize(tlasBuilder);
 		sceneView->mTLAS = gpu->CreateTLAS(tlasBuilder);
-		const FTLAS* sceneTLAS = gpu->AccessTLAS(sceneView->mTLAS);
+		const TLAS* sceneTLAS = gpu->AccessTLAS(sceneView->mTLAS);
 
 		// As we regenerate TLAS each frame, we can enqueue it's deletion when the frame woudl be completed.
 		gpu->DestroyTLAS(sceneView->mTLAS);
@@ -327,7 +327,7 @@ namespace Turbo
 		void* instanceDataPtr;
       std::tie(instanceDataBufferHandle, instanceDataPtr) = renderGraph->CreateAndQueueBufferUpload(FCreateAndUploadBuffer{
          .mData = instances.data(),
-         .mSize = instances.size() * sizeof(vk::AccelerationStructureInstanceKHR),
+         .mSize = instances.size() * sizeof(VkAccelerationStructureInstanceKHR),
          .mBufferFlags = EBufferFlags::AccelerationStructureInput,
          .mName = instancesBufferName,
 		});
@@ -350,10 +350,10 @@ namespace Turbo
 		pass->WriteBuffer(sceneView->mTLASStorageBufferHandle);
 
 		pass->mExecutePass.BindLambda(
-			[=](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+			[=](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 			{
-				const THandle<FBuffer> instanceDataBuffer = resources.GetBuffer(instanceDataBufferHandle);
-				const THandle<FBuffer> scratchBuffer = resources.GetBuffer(scratchBufferHandle);
+				const THandle<Buffer> instanceDataBuffer = resources.GetBuffer(instanceDataBufferHandle);
+				const THandle<Buffer> scratchBuffer = resources.GetBuffer(scratchBufferHandle);
 
 				cmd.BuildTLAS({
 					.mTLAS = sceneView->mTLAS,
@@ -498,12 +498,12 @@ namespace Turbo
 		}
 
 		cullingPass->mExecutePass.BindLambda(
-			[drawIndirectBuckets, pipeline = mFrustumCullingPipeline, sceneView](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+			[drawIndirectBuckets, pipeline = mFrustumCullingPipeline, sceneView](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 			{
 				cmd.BindPipeline(pipeline);
 
 				const FAssetManager& assetManager = entt::locator<FAssetManager>::value();
-				const FBuffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
+				const Buffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
 
 				SceneCullingCS::FPushConstants pushConstants = {
 					.mViewData = viewDataBuffer->mDeviceAddress,
@@ -512,14 +512,14 @@ namespace Turbo
 
 				for (const DrawIndirectBucket& bucket : drawIndirectBuckets)
 				{
-					const FBuffer* drawBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mDrawBuffer));
-					const FBuffer* indirectCommandBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mIndirectCommandBuffer));
+					const Buffer* drawBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mDrawBuffer));
+					const Buffer* indirectCommandBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mIndirectCommandBuffer));
 
 					pushConstants.mDrawData = drawBuffer->mDeviceAddress;
 					pushConstants.mDrawIndirectCommand = indirectCommandBuffer->mDeviceAddress;
 					pushConstants.mNumDraws = bucket.mCount;
 
-					cmd.PushConstants(pushConstants);
+					cmd.PushConstants(&pushConstants, sizeof(pushConstants));
 
 					const glm::uint3 groupCount = glm::uint3(Math::DivideAndRoundUp<u32>(bucket.mCount, 64), 1, 1 );
 
@@ -550,7 +550,7 @@ namespace Turbo
 			}
 
 			depthPass->mExecutePass.BindLambda(
-				[=](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+				[=](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 				{
 					FMaterialManager& materialManager = entt::locator<FMaterialManager>::value();
 
@@ -563,26 +563,26 @@ namespace Turbo
 						if (material->mDepthOnlyPipeline)
 						{
 							cmd.BindPipeline(material->mDepthOnlyPipeline);
-							cmd.BindDescriptorSet(gpu->GetBindlessResourcesSet(), 0);
+							cmd.BindDescriptorSet(gpu->mBindlessResourcesSet, 0);
 
-							const FBuffer* drawBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mDrawBuffer));
-							const FBuffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
+							const Buffer* drawBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mDrawBuffer));
+							const Buffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
 
 							const FMaterial::PushConstants pushConstants = {
 								.mViewData = viewDataBuffer->mDeviceAddress,
 								.mDrawData = drawBuffer->mDeviceAddress
 							};
 
-							const THandle<FBuffer> commandBufferHandle = resources.GetBuffer(bucket.mIndirectCommandBuffer);
+							const THandle<Buffer> commandBufferHandle = resources.GetBuffer(bucket.mIndirectCommandBuffer);
 
-							cmd.PushConstants(pushConstants);
-							cmd.DrawIndirectCount(FDrawIndirectCountParams{
+							cmd.PushConstants(&pushConstants, sizeof(pushConstants));
+							cmd.DrawIndirectCount(DrawIndirectCountParams{
 								.mBuffer = commandBufferHandle,
 								.mOffset = sizeof(FIndirectDrawBufferHeader),
 								.mCountBuffer = commandBufferHandle,
 								.mCountOffset = offsetof(FIndirectDrawBufferHeader, mNumDrawCalls),
 								.mMaxDrawCount = bucket.mCount,
-								.mStride = sizeof(vk::DrawIndirectCommand),
+								.mStride = sizeof(VkDrawIndirectCommand),
 							});
 						}
 					}
@@ -618,7 +618,7 @@ namespace Turbo
 			}
 
 			geometryPass->mExecutePass.BindLambda(
-				[=](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+				[=](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 				{
 					FMaterialManager& materialManager = entt::locator<FMaterialManager>::value();
 
@@ -629,12 +629,12 @@ namespace Turbo
 
 						const FMaterial* material = materialManager.AccessMaterial(bucket.mMaterialHandle);
 						cmd.BindPipeline(material->mGraphicsPipeline);
-						cmd.BindDescriptorSet(gpu->GetBindlessResourcesSet(), 0);
+						cmd.BindDescriptorSet(gpu->mBindlessResourcesSet, 0);
 
-						const FBuffer* drawBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mDrawBuffer));
-						const FBuffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
-						const FBuffer* sceneDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mSceneDataBufferHandle));
-						const FBuffer* lightsBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mLightsBufferHandle));
+						const Buffer* drawBuffer = gpu->AccessBuffer(resources.GetBuffer(bucket.mDrawBuffer));
+						const Buffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
+						const Buffer* sceneDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mSceneDataBufferHandle));
+						const Buffer* lightsBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mLightsBufferHandle));
 
 						const FMaterial::PushConstants pushConstants = {
 							.mViewData = viewDataBuffer->mDeviceAddress,
@@ -643,20 +643,20 @@ namespace Turbo
 							.mDrawData = drawBuffer->mDeviceAddress
 						};
 
-						THandle<FBuffer> commandBufferHandle = resources.GetBuffer(bucket.mIndirectCommandBuffer);
+						THandle<Buffer> commandBufferHandle = resources.GetBuffer(bucket.mIndirectCommandBuffer);
 
-						cmd.PushConstants(pushConstants);
-						cmd.DrawIndirectCount(FDrawIndirectCountParams{
+						cmd.PushConstants(&pushConstants, sizeof(pushConstants));
+						cmd.DrawIndirectCount(DrawIndirectCountParams{
 							.mBuffer = commandBufferHandle,
 							.mOffset = sizeof(FIndirectDrawBufferHeader),
 							.mCountBuffer = commandBufferHandle,
 							.mCountOffset = offsetof(FIndirectDrawBufferHeader, mNumDrawCalls),
 							.mMaxDrawCount = bucket.mCount,
-							.mStride = sizeof(vk::DrawIndirectCommand),
+							.mStride = sizeof(VkDrawIndirectCommand),
 						});
 					}
 
-					static const ConstString kRenderBuckets = "Render Buckets";
+					static const LiteralString kRenderBuckets = "Render Buckets";
 					TRACE_PLOT_CONFIGURE(kRenderBuckets, EPlotFormat::Number, true, true, 0xFFFF00)
 					TRACE_PLOT(kRenderBuckets, static_cast<i64>(drawIndirectBuckets.size()))
 				}
@@ -708,13 +708,13 @@ namespace Turbo
 			pass->WriteTexture(geometryBuffer.mAfterToneMap);
 
 			pass->mExecutePass.BindLambda(
-				[=, pipeline = mToneMapperPipeline](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+				[=, pipeline = mToneMapperPipeline](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 				{
-   				const THandle<FTexture> sceneColorHandle = resources.GetTexture(geometryBuffer.mSceneColor);
-					const FTexture* sceneColor = gpu->AccessTexture(sceneColorHandle);
-					const THandle<FTexture> afterToneMapHandle = resources.GetTexture(geometryBuffer.mAfterToneMap);
-					const FBuffer* uniformBuffer = gpu->AccessBuffer(resources.GetBuffer(uniformBufferHandle));
-					const FBuffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
+   				const THandle<Texture> sceneColorHandle = resources.GetTexture(geometryBuffer.mSceneColor);
+					const Texture* sceneColor = gpu->AccessTexture(sceneColorHandle);
+					const THandle<Texture> afterToneMapHandle = resources.GetTexture(geometryBuffer.mAfterToneMap);
+					const Buffer* uniformBuffer = gpu->AccessBuffer(resources.GetBuffer(uniformBufferHandle));
+					const Buffer* viewDataBuffer = gpu->AccessBuffer(resources.GetBuffer(sceneView->mViewDataBufferHandle));
 
 					const ToneMapperPostProcess::FPushConstants pushConstants = {
    					.mSceneColor = sceneColorHandle.GetIndex(),
@@ -724,12 +724,12 @@ namespace Turbo
 					};
 
 					cmd.BindPipeline(pipeline);
-					cmd.PushConstants(pushConstants);
-					cmd.BindDescriptorSet(gpu->GetBindlessResourcesSet(), 0);
+					cmd.PushConstants(&pushConstants, sizeof(pushConstants));
+					cmd.BindDescriptorSet(gpu->mBindlessResourcesSet, 0);
 					cmd.BindDescriptorSet(resources.mDescriptorSet, 1);
 
 					const glm::uint3 groupCount = Math::DivideAndRoundUp<glm::uint3>(
-						sceneColor->GetSize(),
+						sceneColor->GetSize3D(),
 						glm::uint3(8, 8, 1)
 					);
 					cmd.Dispatch(groupCount);

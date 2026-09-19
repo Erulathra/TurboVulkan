@@ -14,9 +14,9 @@ DECLARE_LOG_CATEGORY(LogSceneRendering, Display, Display)
 namespace Turbo
 {
    struct Engine;
-	struct FBuffer;
+	struct Buffer;
 	struct FMaterial;
-	class FCommandBuffer;
+	class CommandBuffer;
 	struct RenderGraph;
 	struct CoreTimer;
 
@@ -45,7 +45,7 @@ namespace Turbo
 		FRGResourceHandle mLightsBufferHandle = {};
 
 		// Ray-tracing
-		THandle<FTLAS> mTLAS = {};
+		THandle<TLAS> mTLAS = {};
 		FRGResourceHandle mTLASStorageBufferHandle = {};
 	};
 
@@ -59,8 +59,8 @@ namespace Turbo
 
 	struct SceneRenderingLayer
 	{
-		THandle<FPipeline> mFrustumCullingPipeline;
-		THandle<FPipeline> mToneMapperPipeline;
+		THandle<Pipeline> mFrustumCullingPipeline;
+		THandle<Pipeline> mToneMapperPipeline;
 
 		/* Public interface */
 		void Init(Engine* engine);

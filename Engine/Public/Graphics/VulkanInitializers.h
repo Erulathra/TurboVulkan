@@ -3,28 +3,20 @@
 #include "Graphics/GraphicsCore.h"
 
 namespace Turbo {
-	namespace VulkanInitializers
+	namespace VkInit
 	{
-		[[nodiscard]] vk::CommandPoolCreateInfo CommandPoolCreateInfo(u32 queueFamilyIndex, vk::CommandPoolCreateFlags flags = {});
-		[[nodiscard]] vk::CommandBufferAllocateInfo BufferAllocateInfo(const vk::CommandPool& commandPool, u32 bufferCount = 1);
+		VkCommandPoolCreateInfo CommandPoolCreateInfo(u32 queueFamilyIndex, VkCommandPoolCreateFlags flags = 0);
+		VkCommandBufferAllocateInfo CommandBufferAllocateInfo(VkCommandPool vkCommandPool);
 
-		[[nodiscard]] vk::FenceCreateInfo FenceCreateInfo(vk::FenceCreateFlags flags = {});
-		[[nodiscard]] vk::SemaphoreCreateInfo SemaphoreCreateInfo(vk::SemaphoreCreateFlags flags = {});
+		VkFenceCreateInfo FenceCreateInfo(VkFenceCreateFlags flags = 0);
+		VkSemaphoreCreateInfo SemaphoreCreateInfo(VkSemaphoreCreateFlags flags = 0);
 
-		[[nodiscard]] vk::ImageSubresourceRange ImageSubresourceRange(vk::ImageAspectFlags aspectMask = vk::ImageAspectFlagBits::eColor);
+		VkImageSubresourceRange ImageSubresourceRange(VkImageAspectFlags aspectMask = VK_IMAGE_ASPECT_COLOR_BIT);
 
-		[[nodiscard]] vk::SemaphoreSubmitInfo SemaphoreSubmitInfo(vk::Semaphore signalSemaphore, vk::PipelineStageFlags2 stageMask);
-		[[nodiscard]] vk::CommandBufferSubmitInfo CommandBufferSubmitInfo(vk::CommandBuffer commandBuffer);
-		[[nodiscard]] vk::SubmitInfo2 SubmitInfo(const vk::CommandBufferSubmitInfo& commandBuffer, const vk::SemaphoreSubmitInfo* signalSemaphore, const vk::SemaphoreSubmitInfo* waitSemaphore);
+		VkSemaphoreSubmitInfo SemaphoreSubmitInfo(VkSemaphore signalSemaphore, VkPipelineStageFlags2 stageMask);
+		VkCommandBufferSubmitInfo CommandBufferSubmitInfo(VkCommandBuffer commandBuffer);
+		VkSubmitInfo2 SubmitInfo(const VkCommandBufferSubmitInfo& commandBuffer, const VkSemaphoreSubmitInfo* signalSemaphore, const VkSemaphoreSubmitInfo* waitSemaphore);
 
-		[[nodiscard]] vk::PresentInfoKHR PresentInfo(const vk::SwapchainKHR& swapChain, const vk::Semaphore& waitSemaphore, const u32& imageIndex);
-
-		[[nodiscard]] vk::ImageCreateInfo Image2DCreateInfo(vk::Format format, vk::ImageUsageFlags usageFlags, vk::Extent2D extent, bool bCpuReadback = false);
-		[[nodiscard]] vk::ImageViewCreateInfo ImageView2DCreateInfo(vk::Format format, const vk::Image& image, vk::ImageAspectFlags imageAspect);
-
-		[[nodiscard]] vk::RenderingAttachmentInfo AttachmentInfo(const vk::ImageView& imageView, vk::ClearValue* clearValue = nullptr, vk::ImageLayout imageLayout = vk::ImageLayout::eAttachmentOptimal);
-		[[nodiscard]] vk::RenderingInfo RenderingInfo(const glm::uvec2& imgSize, const vk::RenderingAttachmentInfo* colorAttachment, const vk::RenderingAttachmentInfo* depthAttachment = nullptr, const vk::RenderingAttachmentInfo* stencilAttachment = nullptr);
+		VkPresentInfoKHR PresentInfo(const VkSwapchainKHR& swapChain, const VkSemaphore& waitSemaphore, const u32& imageIndex);
 	};
-
-	namespace VkInit = VulkanInitializers;
 } // Turbo

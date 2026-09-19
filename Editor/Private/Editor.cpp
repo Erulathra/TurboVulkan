@@ -56,7 +56,7 @@ namespace Turbo
 	{
 		const u32 bufferedFrameId = engine->mGPU->GetFrameInFlightId();
 
-		std::vector<THandle<FTexture>>& renderedTextures = mViewportWindow->mRenderedTextures;
+		std::vector<THandle<Texture>>& renderedTextures = mViewportWindow->mRenderedTextures;
 		if (bufferedFrameId < renderedTextures.size())
 		{
 			const FRGResourceHandle viewportTexture = renderGraph->RegisterExternalTexture(renderedTextures[bufferedFrameId], ETextureLayout::Undefined);

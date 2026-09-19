@@ -4,7 +4,7 @@
 namespace Turbo
 {
 	class FEditorGizmo;
-	struct FTexture;
+	struct Texture;
 	struct FEventBase;
 	struct ImGuiLayer;
 
@@ -14,7 +14,7 @@ namespace Turbo
    	TUniquePtr<FEditorGizmo> mGizmo;
    #endif
 
-   	std::vector<THandle<FTexture>> mRenderedTextures;
+   	std::vector<THandle<Texture>> mRenderedTextures;
    	glm::uint2 mEditorViewportSize = glm::uint2(0);
    	bool bHasFocus = false;
 

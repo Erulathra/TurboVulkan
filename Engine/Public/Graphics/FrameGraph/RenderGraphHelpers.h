@@ -4,10 +4,14 @@
 #include "Graphics/CommandBuffer.h"
 #include "Graphics/Resources.h"
 
+/*
+ * TODO(SS): Consider merging buffer and texture into Plex.
+ */
+
 namespace Turbo
 {
 	class GPUDevice;
-	struct FTexture;
+	struct Texture;
 
 	struct FRGPassHandle
 	{
@@ -99,89 +103,17 @@ namespace Turbo
 		Transfer
 	};
 
-	enum class ETextureLayout
-	{
-		Undefined,
-		General,
-		ReadOnly,
-
-		ColorAttachment,
-		DepthStencilAttachment,
-
-		TransferSrc,
-		TransferDst,
-
-		PresentSrc
-	};
-
-	constexpr vk::ImageLayout ToVkImageLayout(ETextureLayout layout)
-	{
-		switch (layout)
-		{
-		case ETextureLayout::Undefined:
-			return vk::ImageLayout::eUndefined;
-		case ETextureLayout::General:
-			return vk::ImageLayout::eGeneral;
-		case ETextureLayout::ReadOnly:
-			return vk::ImageLayout::eReadOnlyOptimal;
-		case ETextureLayout::ColorAttachment:
-			return vk::ImageLayout::eColorAttachmentOptimal;
-		case ETextureLayout::DepthStencilAttachment:
-			return vk::ImageLayout::eDepthStencilAttachmentOptimal;
-		case ETextureLayout::TransferSrc:
-			return vk::ImageLayout::eTransferSrcOptimal;
-		case ETextureLayout::TransferDst:
-			return vk::ImageLayout::eTransferDstOptimal;
-		case ETextureLayout::PresentSrc:
-			return vk::ImageLayout::ePresentSrcKHR;
-		InvalidDefaultCase;
-		}
-	}
-
-	constexpr ETextureLayout FromVkImageLayout(vk::ImageLayout layout)
-	{
-		switch (layout)
-		{
-		case vk::ImageLayout::eUndefined:
-			return ETextureLayout::Undefined;
-		case vk::ImageLayout::eGeneral:
-			return ETextureLayout::General;
-		case vk::ImageLayout::eReadOnlyOptimal:
-			return ETextureLayout::ReadOnly;
-		case vk::ImageLayout::eColorAttachmentOptimal:
-			return ETextureLayout::ColorAttachment;
-		case vk::ImageLayout::eDepthStencilAttachmentOptimal:
-			return ETextureLayout::DepthStencilAttachment;
-		case vk::ImageLayout::eTransferSrcOptimal:
-			return ETextureLayout::TransferSrc;
-		case vk::ImageLayout::eTransferDstOptimal:
-			return ETextureLayout::TransferDst;
-		case vk::ImageLayout::ePresentSrcKHR:
-			return ETextureLayout::PresentSrc;
-		InvalidDefaultCase;
-		}
-	}
-
-	enum class EResourceAccess
-	{
-		Read,
-		ReadWrite,
-
-		HostWrite,
-	};
-
 	struct FRGTextureInfo
 	{
 		u16 mWidth = 1;
 		u16 mHeight = 1;
 		u16 mDepth = 1;
 
-		vk::Format mFormat = vk::Format::eUndefined;
-		ETextureFlags mFlags = ETextureFlags::Invalid;
-		EMSAASamples mNumSamples = EMSAASamples::One;
+		VkFormat mFormat = VK_FORMAT_UNDEFINED;
+		ETextureFlags::Type mFlags = ETextureFlags::None;
 
 		/* If valid, the texture is external */
-		THandle<FTexture> mExternalTextureHandle = {};
+		THandle<Texture> mExternalTextureHandle = {};
 
 		/* Valid only if the texture is external */
 		ETextureLayout mInitialLayout = ETextureLayout::Undefined;
@@ -194,11 +126,11 @@ namespace Turbo
 
 	struct FRGBufferInfo
 	{
-		FDeviceSize mSize = 0;
-		EBufferFlags mBufferFlags = {};
+		DeviceSize mSize = 0;
+		EBufferFlags::Type mBufferFlags = EBufferFlags::None;
 
 		/* If valid, the buffer is external */
-		THandle<FBuffer> mExternalBufferHandle = {};
+		THandle<Buffer> mExternalBufferHandle = {};
 
 		FName mName = {};
 
@@ -207,15 +139,15 @@ namespace Turbo
 
 	struct FRGBufferMemoryBarrier
 	{
-		vk::PipelineStageFlags2 mSrcStageMask = vk::PipelineStageFlagBits2::eAllCommands;
-		vk::PipelineStageFlags2 mDstStageMask = vk::PipelineStageFlagBits2::eAllCommands;
+		VkPipelineStageFlags2 mSrcStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+		VkPipelineStageFlags2 mDstStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 
-		vk::AccessFlags2 mSrcAccessMask = vk::AccessFlagBits2::eMemoryWrite;
-		vk::AccessFlags2 mDstAccessMask = vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead;
+		VkAccessFlags2 mSrcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+		VkAccessFlags2 mDstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
 
 		FRGResourceHandle mBuffer = {};
 
-		[[nodiscard]] vk::BufferMemoryBarrier2 ToVkBufferBarrier(GPUDevice* gpu, THandle<FBuffer> bufferHandle) const;
+		VkBufferMemoryBarrier2 ToVkBufferBarrier(GPUDevice* gpu, THandle<Buffer> bufferHandle) const;
 	};
 
 	struct FRGTextureMemoryBarrier
@@ -223,16 +155,15 @@ namespace Turbo
 		ETextureLayout mOldLayout = ETextureLayout::Undefined;
 		ETextureLayout mNewLayout = ETextureLayout::Undefined;
 
-		vk::PipelineStageFlags2 mSrcStageMask = vk::PipelineStageFlagBits2::eAllCommands;
-		vk::PipelineStageFlags2 mDstStageMask = vk::PipelineStageFlagBits2::eAllCommands;
+		VkPipelineStageFlags2 mSrcStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+		VkPipelineStageFlags2 mDstStageMask = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 
-		vk::AccessFlags2 mSrcAccessMask = vk::AccessFlagBits2::eMemoryWrite;
-		vk::AccessFlags2 mDstAccessMask = vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead;
+		VkAccessFlags2 mSrcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+		VkAccessFlags2 mDstAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
 
 		FRGResourceHandle mTexture = {};
 
-		[[nodiscard]] vk::ImageMemoryBarrier2 ToVkImageBarrier(GPUDevice* gpu, THandle<FTexture> textureHandle) const;
-		[[nodiscard]] std::string ToString() const;
+		VkImageMemoryBarrier2 ToVkImageBarrier(GPUDevice* gpu, THandle<Texture> textureHandle) const;
 	};
 
 	struct FRGResourceLifetime
@@ -252,8 +183,8 @@ namespace Turbo
 	struct FCreateAndUploadBuffer
 	{
 		void* mData = nullptr;
-		FDeviceSize mSize = 0;
-		EBufferFlags mBufferFlags;
+		DeviceSize mSize = 0;
+		EBufferFlags::Type mBufferFlags = EBufferFlags::None;
 		FName mName = {};
 	};
 

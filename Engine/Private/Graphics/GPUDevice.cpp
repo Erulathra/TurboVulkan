@@ -2,14 +2,14 @@
 
 #include "Assets/EngineResources.h"
 #include "CommonMacros.h"
-#include "Core/Allocators/ArenaAllocator.h"
 #include "Core/DataStructures/Handle.h"
 #include "Core/Engine.h"
-#include "Core/Memory.h"
 #include "Graphics/CommandBuffer.h"
 #include "Graphics/GraphicsCore.h"
 #include "Graphics/ResourceBuilders.h"
 #include "Graphics/Resources.h"
+#include "Graphics/VulkanInitializers.h"
+#include "ProfilingMacros.h"
 #include "ProfilingMacros.h"
 #include "TurboLog.h"
 #include "VkBootstrap.h"
@@ -17,87 +17,219 @@
 #include "Core/Window.h"
 #include "Graphics/GeometryBuffer.h"
 #include "Graphics/ShaderCompiler.h"
-#include "Graphics/VulkanInitializers.h"
-
-#include "vulkan/vulkan.hpp"
-#include "vulkan/vulkan_core.h"
-
-VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
 namespace Turbo
 {
-	void GPUDevice::RecreatePipelines()
-	{
-		CHECK_VULKAN_HPP(mVkDevice.waitIdle())
-
-		TURBO_LOG(LogGPUDevice, Info, "Recompiling pipelines")
-
-		mPipelinePool.ForEachEntry(
-			[&](THandle<FPipeline> pipelineHandle)
-			{
-				FPipeline* pipeline = mPipelinePool.Get(pipelineHandle);
-
-				DestroyShaderState(pipeline->mShaderState);
-
-				mVkDevice.destroyPipelineLayout(pipeline->mVkLayout);
-				mVkDevice.destroyPipeline(pipeline->mVkPipeline);
-
-				InitPipeline(*pipeline->mPipelineBuilder, pipelineHandle);
-			});
-	}
-
-	void GPUDevice::RecompileShaders()
-	{
-		IShaderCompiler::Get().ClearRuntimeCache();
-		RecreatePipelines();
-	}
-
-	void GPUDevice::Init(Engine* engine)
+   void GPUDevice::Init(Engine* engine)
 	{
 		TURBO_LOG(LogGPUDevice, Info, "Initializing GPU Device.");
 
 		// TODO(SS): Replace with ZII
 		new (this) GPUDevice();
+		mPerFrameArena.Init(engine->mPlatformMemory->mPersistentData.Allocate(kGPUArenaSize), kGPUArenaSize);
 
-		std::vector<ConstString> instanceRequiredExtensions = engine->mWindow->GetVulkanRequiredExtensions();
+		/* Init vk instance */
+		u32 windowExtensionsCount;
+		char const* const* instanceRequiredExtensions = engine->mWindow->GetVulkanRequiredExtensions(windowExtensionsCount);
 
-		VULKAN_HPP_DEFAULT_DISPATCHER.init();
-		const vkb::Instance builtInstance = CreateVkInstance(instanceRequiredExtensions);
-		VULKAN_HPP_DEFAULT_DISPATCHER.init(mVkInstance);
+		volkInitialize();
 
-		TURBO_CHECK(engine->mWindow->CreateVulkanSurface(mVkInstance));
-		mVkWindowSurface = engine->mWindow->GetVulkanSurface();
+		vkb::InstanceBuilder instanceBuilder;
+		instanceBuilder
+			.enable_extensions(windowExtensionsCount, instanceRequiredExtensions)
+#if WITH_DEBUG_RENDERING_FEATURES
+			.enable_extension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)
+#endif // WITH_DEBUG_RENDERING_FEATURES
+#if WITH_VALIDATION_LAYERS
+			.request_validation_layers(true)
+			.set_debug_callback(&GPUDevice::ValidationLayerCallback)
+#endif // WITH_VALIDATION_LAYERS
+			.require_api_version(kVulkanVersion);
 
-		const vkb::PhysicalDevice selectedPhysicalDevice = SelectPhysicalDevice(builtInstance);
-		const vkb::Device device = CreateDevice(selectedPhysicalDevice);
-		VULKAN_HPP_DEFAULT_DISPATCHER.init(mVkDevice);
+		vkb::Result<vkb::Instance> buildInstanceResult = instanceBuilder.build();
+		TURBO_CHECK_MSG(buildInstanceResult, "Vulkan Instance Creation failed. Reason: {}", buildInstanceResult.error().message())
 
-		CreateVulkanMemoryAllocator();
+		mVkInstance = buildInstanceResult.value();
+		mVkDebugUtilsMessenger = buildInstanceResult.value().debug_messenger;
+		volkLoadInstanceOnly(mVkInstance);
 
-		InitializeImmediateCommands();
+		/* Create Vulkan surface */
+		TURBO_CHECK(engine->mWindow->CreateVulkanSurface(mVkInstance, mVkWindowSurface));
+
+		/* Select physical device */
+		VkPhysicalDeviceFeatures deviceFeatures = {};
+		deviceFeatures.textureCompressionBC = true;
+		deviceFeatures.shaderFloat64 = true;
+		deviceFeatures.shaderInt64 = true;
+		deviceFeatures.multiDrawIndirect = true;
+
+		VkPhysicalDeviceVulkan11Features device11Features = {};
+		device11Features.shaderDrawParameters = true;
+
+		VkPhysicalDeviceVulkan12Features device12Features = {};
+		device12Features.bufferDeviceAddress = true;
+		device12Features.descriptorIndexing = true;
+		device12Features.descriptorBindingPartiallyBound = true;
+		device12Features.runtimeDescriptorArray = true;
+		device12Features.scalarBlockLayout = true;
+		device12Features.descriptorBindingSampledImageUpdateAfterBind = true;
+		device12Features.descriptorBindingStorageImageUpdateAfterBind = true;
+		device12Features.descriptorBindingUniformBufferUpdateAfterBind = true;
+		device12Features.descriptorBindingStorageBufferUpdateAfterBind = true;
+		device12Features.storagePushConstant8 = true;
+		device12Features.shaderInt8 = true;
+		device12Features.drawIndirectCount = true;
+
+		VkPhysicalDeviceVulkan13Features device13Features = {};
+		device13Features.dynamicRendering = true;
+		device13Features.synchronization2 = true;
+
+		VkPhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures = {};
+		accelerationStructureFeatures.accelerationStructure = true;
+		accelerationStructureFeatures.descriptorBindingAccelerationStructureUpdateAfterBind = true;
+
+		VkPhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeatures = {};
+		rayTracingPipelineFeatures.rayTracingPipeline = true;
+
+		VkPhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures = {};
+		rayQueryFeatures.rayQuery = true;
+
+		vkb::PhysicalDeviceSelector physicalDeviceSelector(buildInstanceResult.value());
+		physicalDeviceSelector
+			.set_surface(mVkWindowSurface)
+			.require_present(true)
+			.set_required_features(deviceFeatures)
+			.set_required_features_11(device11Features)
+			.set_required_features_12(device12Features)
+			.set_required_features_13(device13Features)
+			.set_minimum_version(1, 3)
+			.prefer_gpu_device_type(vkb::PreferredDeviceType::discrete)
+   		// Required to present image
+			.add_required_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME)
+   		// Ray tracing required extensions
+			.add_required_extension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)
+			.add_required_extension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)
+			.add_required_extension_features(accelerationStructureFeatures)
+			.add_required_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME)
+			.add_required_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME)
+			.add_required_extension_features(rayTracingPipelineFeatures)
+			.add_required_extension_features(rayQueryFeatures);
+
+		vkb::Result<vkb::PhysicalDevice> selectPhysicalDeviceResult = physicalDeviceSelector.select();
+		TURBO_CHECK_MSG(selectPhysicalDeviceResult, "Physical device selection failed. Reason: {}", selectPhysicalDeviceResult.error().message())
+
+		vkb::PhysicalDevice physicalDevice = selectPhysicalDeviceResult.value();
+		mVkPhysicalDevice = selectPhysicalDeviceResult.value();
+		TURBO_LOG(LogGPUDevice, Info, "Selected {} as primary physical device.", physicalDevice.name);
+
+		/* Fetch selected physical device properties */
+		mVkAccelerationStructureProperties = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR,
+			.pNext = nullptr,
+		};
+		mVkRayTracingProperties = {
+		   .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_PROPERTIES_KHR,
+			.pNext = &mVkAccelerationStructureProperties,
+		};
+		mVkPhysicalDeviceProperties = {
+			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+			.pNext = &mVkRayTracingProperties,
+		};
+		vkGetPhysicalDeviceProperties2(mVkPhysicalDevice, &mVkPhysicalDeviceProperties);
+
+		/* Create device */
+		vkb::DeviceBuilder deviceBuilder(physicalDevice);
+		vkb::Result<vkb::Device> buildDeviceResult = deviceBuilder.build();
+		TURBO_CHECK_MSG(buildDeviceResult, "Device creation failed. Reason: {}", buildDeviceResult.error().message())
+
+		mVkDevice = buildDeviceResult.value();
+		volkLoadDevice(mVkDevice);
+
+		vkb::Result<VkQueue> getQueueResult = buildDeviceResult->get_queue(vkb::QueueType::graphics);
+		TURBO_CHECK_MSG(getQueueResult, "Queue query failed. Reason: {}", getQueueResult.error().message())
+		mVkGraphicsQueue = getQueueResult.value();
+
+		vkb::Result<u32> getQueueIndexResult = buildDeviceResult->get_queue_index(vkb::QueueType::graphics);
+		TURBO_CHECK_MSG(getQueueIndexResult, "Queue family query failed. Reason: {}", getQueueIndexResult.error().message())
+		mVkGraphicsQueueFamilyIndex = getQueueIndexResult.value();
+
+		const u32 presentQueueFamily = buildDeviceResult->get_queue_index(vkb::QueueType::present).value();
+
+		TURBO_CHECK_MSG(
+			mVkGraphicsQueueFamilyIndex == presentQueueFamily,
+			"Graphics queue family ({}) is different than present queue family ({}).",
+			mVkGraphicsQueueFamilyIndex,
+			presentQueueFamily
+		)
+
+		/* Init VMA */
+		VmaAllocatorCreateInfo createInfo = {};
+		createInfo.vulkanApiVersion = VK_API_VERSION_1_3;
+		createInfo.physicalDevice = mVkPhysicalDevice;
+		createInfo.device = mVkDevice;
+		createInfo.instance = mVkInstance;
+		createInfo.flags = VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+
+		VmaVulkanFunctions vmaVulkanFunctions = {};
+		vmaImportVulkanFunctionsFromVolk(&createInfo, &vmaVulkanFunctions);
+		createInfo.pVulkanFunctions = &vmaVulkanFunctions;
+
+		CHECK_VULKAN(vmaCreateAllocator(&createInfo, &mVmaAllocator));
+
+		/* Initialize immediate commands */
+		const VkFenceCreateInfo fenceCreateInfo = VkInit::FenceCreateInfo(VK_FENCE_CREATE_SIGNALED_BIT);
+		CHECK_VULKAN(vkCreateFence(mVkDevice, &fenceCreateInfo, nullptr, &mImmediateCommandsFence))
+
+		VkCommandPoolCreateInfo commandPoolCreateInfo = VkInit::CommandPoolCreateInfo(
+			mVkGraphicsQueueFamilyIndex,
+			VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT
+		);
+		TURBO_CHECK(vkCreateCommandPool(mVkDevice, &commandPoolCreateInfo, nullptr, &mImmediateCommandsPool))
+
+		CreateCommandBuffer(mImmediateCommandsPool, FName("ImmediateGPUCommands"), &mImmediateCommandsBuffer);
 
 		EngineResources::InitEngineSamplers(this);
 		EngineResources::InitEngineTextures(this);
 
 		InitializeBindlessResources();
 
-		IShaderCompiler::Get().Init();
-
 #if WITH_PROFILER
-		CHECK_VULKAN_HPP(mVkDevice.resetCommandPool(mImmediateCommandsPool));
+      CHECK_VULKAN(vkResetCommandPool(mVkDevice, mImmediateCommandsPool, 0));
 		mTraceGpuCtx = TRACE_CREATE_GPU_CTX(
 			mVkInstance,
 			mVkPhysicalDevice,
 			mVkDevice,
 			mVkGraphicsQueue,
-			mImmediateCommandsBuffer.get(),
-			VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr,
-			VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr
+			mImmediateCommandsBuffer.mVkCommandBuffer,
+			vkGetInstanceProcAddr,
+			vkGetDeviceProcAddr
 		);
 #endif // WITH_PROFILER
 
 		CreateSwapchain(engine->mWindow->GetFrameBufferSize());
 		CreateFrameDatas();
+
+		mPerFrameArena.Clear();
+	}
+
+	void GPUDevice::RecreatePipelines()
+	{
+	   WaitIdle();
+
+		TURBO_LOG(LogGPUDevice, Info, "Recompiling pipelines")
+
+		mPipelinePool.ForEachEntry(
+			[&](THandle<Pipeline> pipelineHandle)
+			{
+				Pipeline* pipeline = mPipelinePool.Get(pipelineHandle);
+
+				DestroyShaderState(pipeline->mShaderState);
+
+				vkDestroyPipelineLayout(mVkDevice, pipeline->mVkLayout, nullptr);
+				vkDestroyPipeline(mVkDevice, pipeline->mVkPipeline, nullptr);
+
+				CreatePipeline(*pipeline->mPipelineBuilder, pipelineHandle);
+			});
 	}
 
 	void GPUDevice::HandleEvent(FEventBase& event)
@@ -107,69 +239,59 @@ namespace Turbo
 
 	void GPUDevice::InitializeImmediateCommands()
 	{
-		const vk::FenceCreateInfo fenceCreateInfo = VulkanInitializers::FenceCreateInfo(vk::FenceCreateFlagBits::eSignaled);
-		CHECK_VULKAN_RESULT(mImmediateCommandsFence, mVkDevice.createFence(fenceCreateInfo));
-
-		mImmediateCommandsPool = CreateCommandPool(mVkGraphicsQueueFamilyIndex, vk::CommandPoolCreateFlagBits::eResetCommandBuffer);
-		mImmediateCommandsBuffer = CreateCommandBuffer({
-			.mVkCommandPool = mImmediateCommandsPool,
-			.mName = FName("ImmediateGPUCommands")
-		});
 	}
 
 	void GPUDevice::InitializeBindlessResources()
 	{
 		TURBO_LOG(LogGPUDevice, Info, "Initializing bindless resources")
 
-		FDescriptorPoolBuilder descriptorPoolBuilder;
-		descriptorPoolBuilder
-			.SetMaxSets(1)
-			.SetPoolRatio(vk::DescriptorType::eSampledImage, kTexturePoolSize)
-			.SetPoolRatio(vk::DescriptorType::eStorageImage, kTexturePoolSize)
-			.SetPoolRatio(vk::DescriptorType::eSampler, kSamplerPoolSize)
-			.SetPoolRatio(vk::DescriptorType::eAccelerationStructureKHR, kTLASPoolSize)
-			.SetFlags(vk::DescriptorPoolCreateFlagBits::eUpdateAfterBind)
-			.SetName(FName("BindlessResources"));
-		mBindlessResourcesPool = CreateDescriptorPool(descriptorPoolBuilder);
-		TURBO_CHECK(mBindlessResourcesPool)
+		const VkDescriptorPoolSize poolSizes[] = {
+		   {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,              kTexturePoolSize},
+		   {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              kTexturePoolSize},
+		   {VK_DESCRIPTOR_TYPE_SAMPLER,                    kSamplerPoolSize},
+		   {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kTLASPoolSize},
+		};
+		const VkDescriptorPoolCreateInfo poolCreateInfo = {
+		   .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+			.pNext = nullptr,
+			.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT,
+			.maxSets = 1,
+			.poolSizeCount = ArrayLen(poolSizes),
+			.pPoolSizes = poolSizes,
+		};
+		CHECK_VULKAN(vkCreateDescriptorPool(mVkDevice, &poolCreateInfo, nullptr, &mBindlessResources.mVkPool))
+		SetResourceName(VK_OBJECT_TYPE_DESCRIPTOR_POOL, (u64)mBindlessResources.mVkPool, "BindlessResourcesPool");
 
-		vk::DescriptorBindingFlags bindingFlags = vk::DescriptorBindingFlagBits::eUpdateAfterBind | vk::DescriptorBindingFlagBits::ePartiallyBound;
+		const VkDescriptorBindingFlags bindingFlags = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+		mBindlessResources.mLayout = CreateDescriptorSetLayout({
+		   .mBindings = {
+				{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,              BindlessResourcesBindings::kSampledImage, kTexturePoolSize, bindingFlags, FName("texturePool")},
+				{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,              BindlessResourcesBindings::kStorageImage, kTexturePoolSize, bindingFlags, FName("rwTexturePool")},
+				{VK_DESCRIPTOR_TYPE_SAMPLER,                    BindlessResourcesBindings::kSampledImage, kSamplerPoolSize, bindingFlags, FName("samplerPool")},
+				{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, BindlessResourcesBindings::kTLAS,         kTLASPoolSize,    bindingFlags, FName("tlasPool")},
+			},
+			.mFlags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT,
+			.mName = FName("BindlessResources")
+		});
+		TURBO_CHECK(mBindlessResources.mLayout)
 
-		FDescriptorSetLayoutBuilder layoutBuilder;
-		layoutBuilder
-			.SetIndex(0)
-			.SetFlags(vk::DescriptorSetLayoutCreateFlagBits::eUpdateAfterBindPool)
-			.AddBinding(vk::DescriptorType::eSampledImage, BindlessResourcesBindings::kSampledImage, kTexturePoolSize, bindingFlags, FName("texturePool"))
-			.AddBinding(vk::DescriptorType::eStorageImage, BindlessResourcesBindings::kStorageImage, kTexturePoolSize, bindingFlags, FName("rwTexturePool"))
-			.AddBinding(vk::DescriptorType::eSampler, BindlessResourcesBindings::kSampler, kSamplerPoolSize, bindingFlags, FName("samplerPool"))
-			.AddBinding(vk::DescriptorType::eAccelerationStructureKHR, BindlessResourcesBindings::kTLAS, kTLASPoolSize, bindingFlags, FName("tlasPool"))
-			.SetName(FName("BindlessResources"));
-		mBindlessResourcesLayout = CreateDescriptorSetLayout(layoutBuilder);
-		TURBO_CHECK(mBindlessResourcesLayout)
-
-		FDescriptorSetBuilder descriptorSetBuilder;
-		descriptorSetBuilder
-			.SetDescriptorPool(mBindlessResourcesPool)
-			.SetLayout(mBindlessResourcesLayout)
-			.SetName(FName("BindlessResources"));
-
-		mBindlessResourcesSet = CreateDescriptorSet(descriptorSetBuilder);
-
-		mBindlessResourcesToUpdate.reserve(kTexturePoolSize);
-
-#if 0
-		for (u32 textureBindId = 0; textureBindId < kTexturePoolSize; ++textureBindId)
-		{
-			mBindlessResourcesToUpdate.emplace_back(EResourceType::Texture, textureBindId, EngineResources::GetBlackTexture());
-		}
-#endif // 0
+		const DescriptorSetLayout* descriptorSetLayout = AccessDescriptorSetLayout(mBindlessResources.mLayout);
+		const VkDescriptorSetAllocateInfo allocateInfo = {
+   		   .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+   		   .pNext = nullptr,
+   			.descriptorPool = mVkDescriptorPool,
+   			.descriptorSetCount = 1,
+            .pSetLayouts = &descriptorSetLayout->mVkLayout,
+   		};
+      TURBO_CHECK(vkAllocateDescriptorSets(mVkDevice, &allocateInfo, &mBindlessResources.mVkSet))
+      SetResourceName(VK_OBJECT_TYPE_DESCRIPTOR_SET, (u64)mBindlessResources.mVkSet, "BindlessResourcesSet");
 	}
 
-	THandle<FBuffer> GPUDevice::CreateBuffer(const FBufferBuilder& builder)
+	THandle<Buffer> GPUDevice::CreateBuffer(const BufferBuilder& builder)
 	{
 		TRACE_ZONE_SCOPED()
 
-		const THandle<FBuffer> handle = mBufferPool.Acquire();
+		const THandle<Buffer> handle = mBufferPool.Acquire();
 		TURBO_CHECK(handle)
 
 		#if WITH_ASSERTIONS
@@ -179,304 +301,530 @@ namespace Turbo
 		}
 		#endif // WITH_ASSERTIONS
 
-		FBuffer* buffer = AccessBuffer(handle);
+		Buffer* buffer = AccessBuffer(handle);
 		buffer->mDeviceSize = builder.mSize;
 
 		buffer->mName = builder.mName;
 		buffer->mBufferFlags = builder.mBufferFlags;
 
-		vk::BufferCreateInfo createInfo = {};
+		VkBufferCreateInfo createInfo = {
+		   .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+			.pNext = nullptr,
+		};
+
 		createInfo.size = buffer->mDeviceSize;
-		createInfo.usage = vk::BufferUsageFlagBits::eTransferDst | vk::BufferUsageFlagBits::eShaderDeviceAddress;
-		createInfo.usage |=
-			(builder.mBufferFlags & EBufferFlags::UniformBuffer) != EBufferFlags::None
-				? vk::BufferUsageFlagBits::eUniformBuffer
-				: static_cast<vk::BufferUsageFlagBits>(0);
-		createInfo.usage |=
-			(builder.mBufferFlags & EBufferFlags::StorageBuffer) != EBufferFlags::None
-				? vk::BufferUsageFlagBits::eStorageBuffer
-				: static_cast<vk::BufferUsageFlagBits>(0);
-		createInfo.usage |=
-			(builder.mBufferFlags & EBufferFlags::IndexBuffer) != EBufferFlags::None
-				? vk::BufferUsageFlagBits::eIndexBuffer
-				: static_cast<vk::BufferUsageFlagBits>(0);
-		createInfo.usage |=
-			(builder.mBufferFlags & EBufferFlags::TransferSrc) != EBufferFlags::None
-				? vk::BufferUsageFlagBits::eTransferSrc
-				: static_cast<vk::BufferUsageFlagBits>(0);
-		createInfo.usage |=
-			(builder.mBufferFlags & EBufferFlags::IndirectBuffer) != EBufferFlags::None
-				? vk::BufferUsageFlagBits::eIndirectBuffer
-				: static_cast<vk::BufferUsageFlagBits>(0);
-		createInfo.usage |=
-			(builder.mBufferFlags & EBufferFlags::AccelerationStructureStorage) != EBufferFlags::None
-				? vk::BufferUsageFlagBits::eAccelerationStructureStorageKHR
-				: static_cast<vk::BufferUsageFlagBits>(0);
-		createInfo.usage |=
-			(builder.mBufferFlags & EBufferFlags::AccelerationStructureInput) != EBufferFlags::None
-				? vk::BufferUsageFlagBits::eAccelerationStructureBuildInputReadOnlyKHR
-				: static_cast<vk::BufferUsageFlagBits>(0);
+		createInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+		createInfo.usage |= (builder.mBufferFlags & EBufferFlags::UniformBuffer) != 0 ? VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT : 0;
+		createInfo.usage |= (builder.mBufferFlags & EBufferFlags::StorageBuffer) != 0 ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0;
+		createInfo.usage |= (builder.mBufferFlags & EBufferFlags::IndexBuffer) != 0 ? VK_BUFFER_USAGE_INDEX_BUFFER_BIT : 0;
+		createInfo.usage |= (builder.mBufferFlags & EBufferFlags::TransferSrc) != 0 ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0;
+		createInfo.usage |= (builder.mBufferFlags & EBufferFlags::IndirectBuffer) != 0 ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0;
+		createInfo.usage |= (builder.mBufferFlags & EBufferFlags::AccelerationStructureStorage) != 0 ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR : 0;
+		createInfo.usage |= (builder.mBufferFlags & EBufferFlags::AccelerationStructureInput) != 0 ? VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR : 0;
 
-		vma::AllocationCreateInfo allocationCreateInfo = {};
-		allocationCreateInfo.usage = vma::MemoryUsage::eAuto;
+		VmaAllocationCreateInfo allocationCreateInfo = {
+		   .usage = VMA_MEMORY_USAGE_AUTO
+		};
 
-		const bool bCreateMapped = (builder.mBufferFlags & EBufferFlags::CreateMapped) != EBufferFlags::None;
-		if (bCreateMapped)
-		{
-			allocationCreateInfo.flags |= vma::AllocationCreateFlagBits::eHostAccessSequentialWrite;
-			allocationCreateInfo.flags |= vma::AllocationCreateFlagBits::eMapped;
-		}
+		allocationCreateInfo.flags |= (builder.mBufferFlags & EBufferFlags::CreateMapped) != 0
+        	? (VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT) : 0;
 
-		vk::DeviceSize minAlignment = 0;
 		// Align AS buffer to required alignment
-		if ((builder.mBufferFlags & EBufferFlags::AccelerationStructureStorage) != EBufferFlags::None)
+		DeviceSize minAlignment = 0;
+		if ((builder.mBufferFlags & EBufferFlags::AccelerationStructureStorage) != 0)
 		{
 			minAlignment = mVkAccelerationStructureProperties.minAccelerationStructureScratchOffsetAlignment;
 		}
 
-		vma::AllocationInfo allocationInfo;
-		std::pair<vma::Allocation, vk::Buffer> allocationResult;
-		CHECK_VULKAN_RESULT(allocationResult, mVmaAllocator.createBufferWithAlignment(createInfo, allocationCreateInfo, minAlignment, allocationInfo));
+		VmaAllocationInfo allocationInfo = {};
+		CHECK_VULKAN(vmaCreateBufferWithAlignment(
+			mVmaAllocator,
+			&createInfo,
+			&allocationCreateInfo,
+			minAlignment,
+			&buffer->mVkBuffer,
+			&buffer->mAllocation,
+			&allocationInfo
+		))
+		SetResourceName(VK_OBJECT_TYPE_BUFFER, (u64)buffer->mVkBuffer, builder.mName.ToCString());
 
-		buffer->mAllocation = allocationResult.first;
-		buffer->mVkBuffer = allocationResult.second;
+		buffer->mMappedAddress = static_cast<ByteType*>(allocationInfo.pMappedData);
 
-		vk::BufferDeviceAddressInfo deviceAddressInfo = {};
-		deviceAddressInfo.buffer = buffer->mVkBuffer;
-		buffer->mDeviceAddress = mVkDevice.getBufferAddress(deviceAddressInfo);
+		const VkBufferDeviceAddressInfo deviceAddressInfo = {
+			.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO,
+			.pNext = nullptr,
+			.buffer = buffer->mVkBuffer,
+		};
+		buffer->mDeviceAddress = vkGetBufferDeviceAddress(mVkDevice, &deviceAddressInfo);
 		TURBO_CHECK(buffer->mDeviceAddress != 0)
-
-		SetResourceName(buffer->mVkBuffer, buffer->mName);
-
-		if (bCreateMapped)
-		{
-			buffer->mMappedAddress = static_cast<ByteType*>(allocationInfo.pMappedData);
-		}
-
-		const vk::MemoryPropertyFlags& allocationMemoryProperties = mVmaAllocator.getAllocationMemoryProperties(buffer->mAllocation);
 
 		if (builder.mInitialData)
 		{
-			if (allocationMemoryProperties & vk::MemoryPropertyFlagBits::eHostVisible)
+   		VkMemoryPropertyFlags memoryProperties;
+         vmaGetAllocationMemoryProperties(mVmaAllocator, buffer->mAllocation, &memoryProperties);
+
+			if (memoryProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
 			{
 				TRACE_ZONE_SCOPED_N("Copy mapped")
-
-				CHECK_VULKAN_HPP(mVmaAllocator.copyMemoryToAllocation(builder.mInitialData, buffer->mAllocation, 0, builder.mSize));
+				CHECK_VULKAN(vmaCopyMemoryToAllocation(mVmaAllocator, builder.mInitialData, buffer->mAllocation, 0, builder.mSize));
 			}
 			else // Use staging buffer
 			{
 				TRACE_ZONE_SCOPED_N("Copy staging buffer")
 
-				ImmediateSubmit(FOnImmediateSubmit::CreateLambda([&](FCommandBuffer& cmd)
+				ImmediateSubmit([&](CommandBuffer* cmd)
 				{
-					const FBufferBuilder stagingBufferBuilder = FBufferBuilder::CreateStagingBuffer(builder.mInitialData, builder.mSize);
-					const THandle<FBuffer> stagingBuffer = CreateBuffer(stagingBufferBuilder);
+					const BufferBuilder stagingBufferBuilder = BufferBuilder::CreateStagingBuffer(builder.mInitialData, builder.mSize);
+					const THandle<Buffer> stagingBuffer = CreateBuffer(stagingBufferBuilder);
 
-					cmd.CopyBuffer(stagingBuffer, handle, builder.mSize);
+					cmd->CopyBuffer(stagingBuffer, handle, builder.mSize);
 					DestroyBuffer(stagingBuffer);
-				}));
+				});
 			}
 		}
 
 		return handle;
 	}
 
-	THandle<FTexture> GPUDevice::CreateTexture(const FTextureBuilder& builder)
+	THandle<Texture> GPUDevice::CreateTexture(const TextureBuilder& builder)
 	{
 		TRACE_ZONE_SCOPED()
 
-		const THandle<FTexture> handle = mTexturePool.Acquire();
+		using namespace TextureFormat;
+
+		const THandle<Texture> handle = mTexturePool.Acquire();
 		TURBO_CHECK(handle)
 
-		FTexture* texture = AccessTexture(handle);
-		InitVulkanTexture(builder, handle);
+		Texture* texture = AccessTexture(handle);
+		*texture = {
+			.mFlags = builder.mFlags,
+			.mFormat = builder.mFormat,
+			.mDepth = builder.mDepth,
+			.mNumMips = builder.mNumMips,
 
-		return handle;
-	}
+			.mHandle = handle,
+			.mName = builder.mName
+		};
 
-	THandle<FSampler> GPUDevice::CreateSampler(const FSamplerBuilder& builder)
-	{
-		TRACE_ZONE_SCOPED()
+		/* Create Image */
+		VkImageCreateInfo imageCreateInfo = {
+		   .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+			.pNext = nullptr,
 
-		const THandle<FSampler> handle = mSamplerPool.Acquire();
-		TURBO_CHECK(handle);
+			.imageType = ToVkImageType(builder.mType),
+			.format = builder.mFormat,
+			.extent = {
+			   .width  = builder.mWidth,
+				.height = builder.mHeight,
+			   .depth  = builder.mDepth
+			},
+			.mipLevels = builder.mNumMips,
 
-		FSampler* sampler = AccessSampler(handle);
-		sampler->mAddressModeU = builder.mAddressModeU;
-		sampler->mAddressModeV = builder.mAddressModeV;
-		sampler->mAddressModeW = builder.mAddressModeW;
-		sampler->mMinFilter = builder.mMinFilter;
-		sampler->mMagFilter = builder.mMagFilter;
-		sampler->mMipFilter = builder.mMipFilter;
-		sampler->mHandle = handle;
-		sampler->mName = builder.mName;
+			// Hardcoded
+			.arrayLayers = 1,
+			.samples = VK_SAMPLE_COUNT_1_BIT,
+			.tiling = VK_IMAGE_TILING_OPTIMAL,
+		};
 
-		vk::SamplerCreateInfo createInfo = {};
-		createInfo.addressModeU = sampler->mAddressModeU;
-		createInfo.addressModeV = sampler->mAddressModeV;
-		createInfo.addressModeW = sampler->mAddressModeW;
-		createInfo.minFilter = sampler->mMinFilter;
-		createInfo.magFilter = sampler->mMagFilter;
-		createInfo.mipmapMode = sampler->mMipFilter;
-		createInfo.minLod = 0;
-		createInfo.maxLod = vk::LodClampNone;
+		const bool bStorageImage = (builder.mFlags & ETextureFlags::StorageImage) != 0;
 
-		// TODO:
-		createInfo.anisotropyEnable = vk::False;
-		createInfo.compareEnable = vk::False;
-		createInfo.unnormalizedCoordinates = vk::False;
-		createInfo.borderColor = vk::BorderColor::eIntOpaqueWhite;
+		imageCreateInfo.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		imageCreateInfo.usage |= (builder.mFlags & ETextureFlags::SampledImage) != 0 ? VK_IMAGE_USAGE_SAMPLED_BIT : 0;
+		imageCreateInfo.usage |= (builder.mFlags & ETextureFlags::StorageImage) != 0 ? VK_IMAGE_USAGE_STORAGE_BIT: 0;
 
-		CHECK_VULKAN_RESULT(sampler->mVkSampler, mVkDevice.createSampler(createInfo));
-		SetResourceName(sampler->mVkSampler, builder.mName);
-
-		mBindlessResourcesToUpdate.emplace_back(EResourceType::Sampler, handle.GetIndex(), handle);
-
-		return handle;
-	}
-
-	THandle<FPipeline> GPUDevice::CreatePipeline(const FPipelineBuilder& builder)
-	{
-		TRACE_ZONE_SCOPED()
-
-		THandle<FPipeline> handle = mPipelinePool.Acquire();
-		TURBO_CHECK(handle)
-
-		InitPipeline(builder, handle);
-
-		return handle;
-	}
-
-	THandle<FDescriptorPool> GPUDevice::CreateDescriptorPool(const FDescriptorPoolBuilder& builder)
-	{
-		TRACE_ZONE_SCOPED()
-
-		THandle<FDescriptorPool> handle = mDescriptorPoolPool.Acquire();
-		TURBO_CHECK(handle)
-
-		FDescriptorPool* pool = mDescriptorPoolPool.Get(handle);
-		pool->mDescriptorSets.clear();
-		pool->mHandle = handle;
-		pool->mName = builder.mName;
-
-		std::vector<vk::DescriptorPoolSize> poolSizes;
-		poolSizes.reserve(builder.mPoolSizes.size());
-		for (auto [type, ratio] : builder.mPoolSizes)
+		if ((builder.mFlags & ETextureFlags::RenderTarget) != 0)
 		{
-			poolSizes.emplace_back(type, static_cast<u32>(ratio * builder.mMaxSets));
+		   imageCreateInfo.usage |= HasDepthOrStencil(builder.mFormat)
+					? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+					: VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
 		}
 
-		vk::DescriptorPoolCreateInfo createInfo = {};
-		createInfo.flags = builder.mFlags;
-		createInfo.maxSets = builder.mMaxSets;
-		createInfo.setPoolSizes(poolSizes);
+		imageCreateInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+		imageCreateInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
-		CHECK_VULKAN_RESULT(pool->mVkDescriptorPool, mVkDevice.createDescriptorPool(createInfo));
-		SetResourceName(pool->mVkDescriptorPool, pool->mName);
+		VmaAllocationCreateInfo allocationCreateInfo = {
+		   .usage = VMA_MEMORY_USAGE_AUTO,
+		};
+
+		VmaAllocationInfo allocationInfo = {};
+		CHECK_VULKAN(vmaCreateImage(
+			mVmaAllocator,
+			&imageCreateInfo,
+			&allocationCreateInfo,
+			&texture->mVkImage,
+			&texture->mAllocation,
+			&allocationInfo
+		));
+
+		/* Create Image View */
+		VkImageViewCreateInfo viewCreateInfo = {
+		   .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+			.pNext = nullptr,
+			.image = texture->mVkImage,
+			.viewType = ToVkImageViewType(builder.mType),
+			.format = builder.mFormat,
+			.subresourceRange = {
+			   .aspectMask = HasDepthOrStencil(builder.mFormat) ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
+				.levelCount = builder.mNumMips,
+				.layerCount = 1
+			}
+		};
+
+		CHECK_VULKAN(vkCreateImageView(mVkDevice, &viewCreateInfo, nullptr, &texture->mVkImageView));
+
+		SetResourceName(VK_OBJECT_TYPE_IMAGE, (u64)texture->mVkImage, texture->mName.ToCString());
+		SetResourceName(VK_OBJECT_TYPE_IMAGE_VIEW, (u64)texture->mVkImageView, texture->mName.ToCString());
+
+		/* Schedule binding */
+		mBindlessResources.mResourcesToUpdate.Emplace(EResourceType::Texture, handle.GetIndex(), handle);
+		if ((builder.mFlags & ETextureFlags::StorageImage) != 0)
+		{
+   		mBindlessResources.mResourcesToUpdate.Emplace(EResourceType::RWTexture, handle.GetIndex(), handle);
+		}
 
 		return handle;
 	}
 
-	THandle<FDescriptorSetLayout> GPUDevice::CreateDescriptorSetLayout(const FDescriptorSetLayoutBuilder& builder)
+	THandle<Sampler> GPUDevice::CreateSampler(const SamplerBuilder& builder)
 	{
 		TRACE_ZONE_SCOPED()
 
-		THandle<FDescriptorSetLayout> handle = mDescriptorSetLayoutPool.Acquire();
+		const THandle<Sampler> handle = mSamplerPool.Acquire();
+		Sampler* sampler = AccessSampler(handle);
+		TURBO_CHECK(sampler);
+
+		*sampler = {
+   		.mMinFilter = builder.mMinFilter,
+   		.mMagFilter = builder.mMagFilter,
+   		.mMipFilter = builder.mMipFilter,
+		   .mAddressMode = builder.mAddressMode,
+
+			.mHandle = handle,
+			.mName = builder.mName
+		};
+
+		const VkSamplerCreateInfo createInfo = {
+		   .sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+			.pNext = nullptr,
+
+			.magFilter = ToVkFilter(builder.mMagFilter),
+			.minFilter = ToVkFilter(builder.mMinFilter),
+			.mipmapMode = ToVkSamplerMipmapMode(builder.mMipFilter),
+
+			.addressModeU = ToVkSamplerAddressMode(builder.mAddressMode),
+			.addressModeV = ToVkSamplerAddressMode(builder.mAddressMode),
+			.addressModeW = ToVkSamplerAddressMode(builder.mAddressMode),
+
+			.anisotropyEnable = VK_FALSE,
+			.compareEnable = VK_FALSE,
+
+			.minLod = 0,
+			.maxLod = VK_LOD_CLAMP_NONE,
+
+			.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK,
+			.unnormalizedCoordinates = VK_FALSE,
+		};
+
+		CHECK_VULKAN(vkCreateSampler(mVkDevice, &createInfo, nullptr, &sampler->mVkSampler));
+		SetResourceName(VK_OBJECT_TYPE_SAMPLER, (u64)sampler->mVkSampler, builder.mName.ToCString());
+
+		mBindlessResources.mResourcesToUpdate.Emplace(EResourceType::Sampler, handle.GetIndex(), handle);
+
+		return handle;
+	}
+
+	THandle<Pipeline> GPUDevice::CreatePipeline(const PipelineBuilder& builder, THandle<Pipeline> handle)
+	{
+		TRACE_ZONE_SCOPED()
+
+		// NOTE(SS): This allows us to recreate pipepline without handle invalidation
+		if (handle.IsValid() == false)
+		{
+   		THandle<Pipeline> handle = mPipelinePool.Acquire();
+		}
 		TURBO_CHECK(handle)
 
-		FDescriptorSetLayout* layout = mDescriptorSetLayoutPool.Get(handle);
-		layout->mNumBindings = builder.mNumBindings;
-		layout->mHandle = handle;
-		layout->mSetIndex = builder.mSetIndex;
+		Pipeline* pipeline = mPipelinePool.Get(handle);
+		TURBO_CHECK(pipeline)
 
-      vk::DescriptorBindingFlags bindingFlags[kMaxDescriptorsPerSet];
-      vk::DescriptorSetLayoutBinding vkBindings[kMaxDescriptorsPerSet];
+		THandle<ShaderState> shaderStateHandle = CreateShaderState(builder.mShaderStateBuilder);
+		ShaderState* shaderState = AccessShaderState(shaderStateHandle);
+		TURBO_CHECK(shaderState)
 
-		for (u32 bindingId = 0; bindingId < builder.mNumBindings; ++bindingId)
+		*pipeline = {
+   		.mShaderState = shaderStateHandle,
+		   .mPipelineBuilder = new PipelineBuilder(builder), // TODO(SS): Replace with handle/index.
+			.mHandle = handle,
+			.mName = builder.mName
+		};
+
+		VkDescriptorSetLayout vkLayouts[kNumDescriptorSets];
+
+		// Bind bindless descriptor set layout
+		const DescriptorSetLayout* bindlessSetLayout = mDescriptorSetLayoutPool.Get(mBindlessResources.mLayout);
+		TURBO_CHECK(bindlessSetLayout);
+		vkLayouts[0] = bindlessSetLayout->mVkLayout;
+
+		// Bind render graph descriptor set
+		const DescriptorSetLayout* renderGraphSetLayout = mDescriptorSetLayoutPool.Get(mRenderGraphResources.mSetLayout);
+		TURBO_CHECK(renderGraphSetLayout);
+		vkLayouts[1] = renderGraphSetLayout->mVkLayout;
+
+		VkPushConstantRange pushConstantRange = {
+   		.stageFlags = VK_SHADER_STAGE_ALL,
+		   .offset = 0,
+			.size = builder.mPushConstantSize,
+		};
+
+		VkPipelineLayoutCreateInfo pipelineLayoutCreateInfo = {
+		   .sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+			.pNext = nullptr,
+			.setLayoutCount = kNumDescriptorSets,
+			.pSetLayouts = vkLayouts,
+			.pushConstantRangeCount = 1,
+			.pPushConstantRanges = &pushConstantRange,
+		};
+		CHECK_VULKAN(vkCreatePipelineLayout(mVkDevice, &pipelineLayoutCreateInfo, nullptr, &pipeline->mVkLayout));
+
+		if (shaderState->mbGraphicsPipeline)
 		{
-			const FBinding& builderBinding = builder.mBindings[bindingId];
+		   VkPipelineRenderingCreateInfo pipelineRenderingCreateInfo = {
+				.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
+				.pNext = nullptr,
+			};
+
+		   VkGraphicsPipelineCreateInfo pipelineCreateInfo = {
+				.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+				.pNext = &pipelineRenderingCreateInfo,
+				.stageCount = shaderState->mNumActiveShaders,
+				.pStages = shaderState->mShaderStageCrateInfo,
+				.layout = pipeline->mVkLayout,
+			};
+
+			/* Vertex input */
+			const VkPipelineVertexInputStateCreateInfo vertexInputState = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
+				.pNext = nullptr
+			};
+			pipelineCreateInfo.pVertexInputState = &vertexInputState;
+
+			/* Input Assembly */
+			const VkPipelineInputAssemblyStateCreateInfo inputAssemblyState = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
+				.pNext = nullptr,
+
+				.topology = builder.mTopology,
+				.primitiveRestartEnable = VK_FALSE,
+			};
+			pipelineCreateInfo.pInputAssemblyState = &inputAssemblyState;
+
+			/* Color blending */
+			const u32 numColorAttachments = builder.mPipelineRenderingBuilder.mColorAttachmentFormats.mSize;
+
+			VkPipelineColorBlendAttachmentState colorBlendAttachments[kMaxColorAttachments];
+			for (u32 stateId = 0; stateId < numColorAttachments; ++stateId)
+			{
+				const BlendState& blendState =
+      			stateId < builder.mBlendStateBuilder.mSize
+					? builder.mBlendStateBuilder[stateId]
+					: BlendState::CreateNoBlending();
+
+				colorBlendAttachments[stateId] = {
+					.blendEnable = ToVkBool(blendState.mbBlendEnabled),
+
+					.srcColorBlendFactor = blendState.mSrcColorFactor,
+					.dstColorBlendFactor = blendState.mDstColorFactor,
+					.colorBlendOp = blendState.mColorOperator,
+
+					.srcAlphaBlendFactor = blendState.mSrcAlphaFactor,
+					.dstAlphaBlendFactor = blendState.mDstAlphaFactor,
+					.alphaBlendOp = blendState.mAlphaOperator,
+
+					.colorWriteMask = kRGBABits,
+				};
+			}
+
+			const VkPipelineColorBlendStateCreateInfo colorBlending = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
+				.pNext = nullptr,
+				.logicOpEnable = VK_FALSE,
+				.attachmentCount = builder.mBlendStateBuilder.mSize,
+				.pAttachments = colorBlendAttachments,
+			};
+			pipelineCreateInfo.pColorBlendState = &colorBlending;
+
+			/* Depth Stencil */
+			const VkPipelineDepthStencilStateCreateInfo depthStencil = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
+				.pNext = nullptr,
+				.depthTestEnable = ToVkBool(builder.mDepthStencilBuilder.mbEnableDepthTest),
+				.depthWriteEnable = ToVkBool(builder.mDepthStencilBuilder.mbEnableWriteDepth),
+				.depthCompareOp = builder.mDepthStencilBuilder.mDepthCompareOperator,
+				.stencilTestEnable = ToVkBool(builder.mDepthStencilBuilder.mbEnableStencil),
+				.minDepthBounds = 0.f,
+				.maxDepthBounds = 1.f,
+			};
+			pipelineCreateInfo.pDepthStencilState = &depthStencil;
+
+			if (builder.mDepthStencilBuilder.mbEnableStencil)
+			{
+				TURBO_UNINPLEMENTED()
+			}
+
+			/* MSAA */
+			const VkPipelineMultisampleStateCreateInfo multisampleState = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
+				.pNext = nullptr,
+				.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
+				.sampleShadingEnable = VK_FALSE,
+			};
+			pipelineCreateInfo.pMultisampleState = &multisampleState;
+
+			/* Rasterizer state */
+			const VkPipelineRasterizationStateCreateInfo rasterizationState = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
+				.pNext = nullptr,
+				.depthClampEnable = VK_FALSE,
+				.rasterizerDiscardEnable = VK_FALSE,
+				.polygonMode = VK_POLYGON_MODE_FILL,
+				.cullMode = builder.mRasterizationBuilder.mCullMode,
+				.frontFace = builder.mRasterizationBuilder.mFrontFace,
+				.depthBiasEnable = VK_FALSE,
+				.lineWidth = 1.f,
+			};
+			pipelineCreateInfo.pRasterizationState = &rasterizationState;
+
+			/* Tesselation (unimplemented) */
+			pipelineCreateInfo.pTessellationState = nullptr;
+
+			/* Viewport state (default, overridden by dynamic state) */
+			const VkPipelineViewportStateCreateInfo viewportState = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
+				.pNext = nullptr,
+				.viewportCount = 1,
+				.scissorCount = 1,
+			};
+			pipelineCreateInfo.pViewportState = &viewportState;
+
+			/* Dynamic states */
+			const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+			const VkPipelineDynamicStateCreateInfo dynamicStateCreateInfo = {
+			   .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
+				.pNext = nullptr,
+				.pDynamicStates = dynamicStates,
+				.dynamicStateCount = ArrayLen(dynamicStates)
+			};
+			pipelineCreateInfo.pDynamicState = &dynamicStateCreateInfo;
+
+			pipelineRenderingCreateInfo = {
+			   .colorAttachmentCount = numColorAttachments,
+				.pColorAttachmentFormats = builder.mPipelineRenderingBuilder.mColorAttachmentFormats.mData,
+				.depthAttachmentFormat = builder.mPipelineRenderingBuilder.mDepthAttachmentFormat,
+			};
+
+			TURBO_CHECK_MSG(
+				(numColorAttachments > 0 || builder.mPipelineRenderingBuilder.mDepthAttachmentFormat != VK_FORMAT_UNDEFINED),
+				"Pipeline needs to have at least 1 attachment."
+			)
+
+			TRACE_ZONE(DriverCreatePipeline, "Driver: Create Pipeline")
+			CHECK_VULKAN(vkCreateGraphicsPipelines(mVkDevice, nullptr, 1, &pipelineCreateInfo, nullptr, &pipeline->mVkPipeline));
+			TRACE_ZONE_END(DriverCreatePipeline)
+
+			pipeline->mVkBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+		}
+		else
+		{
+   		TURBO_CHECK(shaderState->mNumActiveShaders == 1)
+			VkComputePipelineCreateInfo pipelineCreateInfo = {
+			   .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+				.pNext = nullptr,
+				.stage = shaderState->mShaderStageCrateInfo[0],
+				.layout = pipeline->mVkLayout,
+			};
+
+			TRACE_ZONE(DriverCreatePipeline, "Driver: Create Pipeline")
+			CHECK_VULKAN(vkCreateComputePipelines(mVkDevice, nullptr, 1, &pipelineCreateInfo, nullptr, &pipeline->mVkPipeline));
+			TRACE_ZONE_END(DriverCreatePipeline)
+
+			pipeline->mVkBindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
+		}
+
+		SetResourceName(VK_OBJECT_TYPE_PIPELINE, (u64)pipeline->mVkPipeline, builder.mName.ToCString());
+
+		return handle;
+	}
+
+	THandle<DescriptorSetLayout> GPUDevice::CreateDescriptorSetLayout(const DescriptorSetLayoutBuilder& builder)
+	{
+		TRACE_ZONE_SCOPED()
+
+		THandle<DescriptorSetLayout> handle = mDescriptorSetLayoutPool.Acquire();
+		TURBO_CHECK(handle)
+
+		DescriptorSetLayout* layout = mDescriptorSetLayoutPool.Get(handle);
+		TURBO_CHECK(layout)
+		layout->mHandle = handle;
+
+		const u32 numBindings = builder.mBindings.mSize;
+      VkDescriptorBindingFlags bindingFlags[kMaxDescriptorsPerSet];
+      VkDescriptorSetLayoutBinding vkBindings[kMaxDescriptorsPerSet];
+
+		for (u32 bindingId = 0; bindingId < numBindings; ++bindingId)
+		{
+			const Binding& builderBinding = builder.mBindings[bindingId];
 			bindingFlags[bindingId] = builderBinding.mFlags;
 
-			vk::DescriptorSetLayoutBinding& vkBinding = vkBindings[bindingId];
-			vkBinding = vk::DescriptorSetLayoutBinding();
-			vkBinding.binding = builderBinding.mIndex;
-			vkBinding.descriptorType = builderBinding.mType;
-			vkBinding.descriptorCount = builderBinding.mCount;
-
-			vkBinding.stageFlags = vk::ShaderStageFlagBits::eAll;
+			vkBindings[bindingId] = {
+				.binding = builderBinding.mIndex,
+				.descriptorType = builderBinding.mType,
+				.descriptorCount = builderBinding.mCount,
+				.stageFlags = VK_SHADER_STAGE_ALL,
+			};
 		}
 
-		vk::DescriptorSetLayoutCreateInfo layoutCreateInfo = {};
-		layoutCreateInfo.pBindings = vkBindings;
-		layoutCreateInfo.bindingCount = builder.mNumBindings;
-		layoutCreateInfo.flags = builder.mFlags;
+		const VkDescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsCreateInfo = {
+		   .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO,
+			.pNext = nullptr,
+			.bindingCount = numBindings,
+			.pBindingFlags = bindingFlags,
+		};
 
-		vk::DescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsCreateInfo;
-		bindingFlagsCreateInfo.pBindingFlags = bindingFlags;
-		bindingFlagsCreateInfo.bindingCount = builder.mNumBindings;
+		const VkDescriptorSetLayoutCreateInfo layoutCreateInfo = {
+		   .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+			.pNext = &bindingFlagsCreateInfo,
+			.flags = builder.mFlags,
+			.bindingCount = numBindings,
+			.pBindings = vkBindings,
+		};
 
-		layoutCreateInfo.pNext = bindingFlagsCreateInfo;
-
-		CHECK_VULKAN_RESULT(layout->mVkLayout, mVkDevice.createDescriptorSetLayout(layoutCreateInfo));
-
-		return handle;
-	}
-
-	THandle<FDescriptorSet> GPUDevice::CreateDescriptorSet(const FDescriptorSetBuilder& builder)
-	{
-		THandle<FDescriptorSet> handle = mDescriptorSetPool.Acquire();
-		TURBO_CHECK(handle);
-
-		FDescriptorSet* set = mDescriptorSetPool.Get(handle);
-		const FDescriptorSetLayout* layout = mDescriptorSetLayoutPool.Get(builder.mLayout);
-		TURBO_CHECK(set && layout)
-
-		FDescriptorPool* pool = mDescriptorPoolPool.Get(builder.mDescriptorPool);
-
-		// Allocate set
-		vk::DescriptorSetAllocateInfo allocateInfo = {};
-		allocateInfo.descriptorPool = pool->mVkDescriptorPool;
-		allocateInfo.descriptorSetCount = 1;
-		allocateInfo.setSetLayouts({layout->mVkLayout});
-
-		std::vector<vk::DescriptorSet> descriptorSets;
-		CHECK_VULKAN_RESULT(descriptorSets, mVkDevice.allocateDescriptorSets(allocateInfo))
-
-		set->mVkDescriptorSet = descriptorSets.front();
-		set->mHandle = handle;
-		set->mName = builder.mName;
-
-		pool->mDescriptorSets.push_back(handle);
-
-		std::array<vk::WriteDescriptorSet, kMaxDescriptorsPerSet> writes;
-
-		std::vector<vk::DescriptorImageInfo> imageInfos;
-		imageInfos.reserve(kMaxDescriptorsPerSet);
-		std::vector<vk::DescriptorBufferInfo> bufferInfos;
-		bufferInfos.reserve(kMaxDescriptorsPerSet);
-
-		u32 numWrites = 0;
+		CHECK_VULKAN(vkCreateDescriptorSetLayout(mVkDevice, &layoutCreateInfo, nullptr, &layout->mVkLayout));
 
 		return handle;
 	}
 
-	THandle<FShaderState> GPUDevice::CreateShaderState(const FShaderStateBuilder& builder)
+	THandle<ShaderState> GPUDevice::CreateShaderState(const ShaderStateBuilder& builder)
 	{
 		TRACE_ZONE_SCOPED()
 
-		THandle<FShaderState> handle = {};
+		THandle<ShaderState> handle = {};
 
-		if (builder.mStagesCount == 0)
+		if (builder.mSize == 0)
 		{
-			TURBO_LOG(LogGPUDevice, Warn, "Shader {} doesn't contain any shader stage.", builder.mName);
+			TURBO_LOG(LogGPUDevice, Warn, "Empty shader stage.");
 			return handle;
 		}
 
 		handle = mShaderStatePool.Acquire();
 		TURBO_CHECK(handle)
 
-		FShaderState* shaderState = mShaderStatePool.Get(handle);
+		ShaderState* shaderState = mShaderStatePool.Get(handle);
 		TURBO_CHECK(shaderState)
+
+		*shaderState = {
+		   .mShaderStageCrateInfo = {},
+			.
+		};
 
 		shaderState->mShaderStageCrateInfo = {};
 		shaderState->mbGraphicsPipeline = true;
@@ -492,10 +840,9 @@ namespace Turbo
 
 		std::unordered_set<vk::ShaderStageFlagBits> processedStages;
 
-		IShaderCompiler& shaderCompiler = IShaderCompiler::Get();
 		for (u32 shaderStageId = 0; shaderStageId < builder.mStagesCount; ++shaderStageId)
 		{
-			const FShaderStage& shaderStage = builder.mStages[shaderStageId];
+			const ShaderStage& shaderStage = builder.mStages[shaderStageId];
 
 			auto insertionResult = processedStages.insert(shaderStage.mStage);
 			TURBO_CHECK_MSG(insertionResult.second, "Only one shader per stage is supported.")
@@ -518,15 +865,15 @@ namespace Turbo
 		return handle;
 	}
 
-	THandle<FBLAS> GPUDevice::CreateBLAS(const FBLASBuilder& builder)
+	THandle<BLAS> GPUDevice::CreateBLAS(const BLASBuilder& builder)
 	{
-		THandle<FBLAS> handle = mBLASPool.Acquire();
-		FBLAS* blas = mBLASPool.Get(handle);
+		THandle<BLAS> handle = mBLASPool.Acquire();
+		BLAS* blas = mBLASPool.Get(handle);
 		blas->mName = builder.mName;
 		blas->mType = EAccelerationStructureType::BLAS;
 
-		const FBuffer* vertexBuffer = AccessBuffer(builder.mVertexBuffer);
-		const FBuffer* indexBuffer = AccessBuffer(builder.mIndexBuffer);
+		const Buffer* vertexBuffer = AccessBuffer(builder.mVertexBuffer);
+		const Buffer* indexBuffer = AccessBuffer(builder.mIndexBuffer);
 		TURBO_CHECK(vertexBuffer && indexBuffer)
 
 		vk::AccelerationStructureGeometryKHR geometry = {};
@@ -558,13 +905,13 @@ namespace Turbo
 
 		// Create storage buffer
 		const std::string storageBufferName = fmt::format("{}_Storage", builder.mName);
-		FBufferBuilder bufferBuilder = {
+		BufferBuilder bufferBuilder = {
 			.mBufferFlags = EBufferFlags::AccelerationStructureStorage,
 			.mSize = sizeInfo.accelerationStructureSize,
 			.mName = builder.mName
 		};
 		blas->mBuffer = CreateBuffer(bufferBuilder);
-		const FBuffer* storageBuffer = AccessBuffer(blas->mBuffer);
+		const Buffer* storageBuffer = AccessBuffer(blas->mBuffer);
 		vk::AccelerationStructureCreateInfoKHR createInfo = {};
 		createInfo.buffer = storageBuffer->mVkBuffer;
 		createInfo.size = sizeInfo.accelerationStructureSize;
@@ -579,9 +926,9 @@ namespace Turbo
 		TURBO_CHECK(blas->mDeviceAddress != 0)
 
 		// Create temp scratch data buffer
-		const FBufferBuilder scratchBufferBuilder = FBufferBuilder::CreateScratchBuffer(sizeInfo.buildScratchSize);
-		const THandle<FBuffer> scratchBufferHandle = CreateBuffer(scratchBufferBuilder);
-		const FBuffer* scratchBuffer = AccessBuffer(scratchBufferHandle);
+		const BufferBuilder scratchBufferBuilder = BufferBuilder::CreateScratchBuffer(sizeInfo.buildScratchSize);
+		const THandle<Buffer> scratchBufferHandle = CreateBuffer(scratchBufferBuilder);
+		const Buffer* scratchBuffer = AccessBuffer(scratchBufferHandle);
 		buildGeometryInfo.scratchData = scratchBuffer->mDeviceAddress;
 
 		// Fill build range info
@@ -591,22 +938,20 @@ namespace Turbo
 		buildRangeInfo.firstVertex = 0;
 		buildRangeInfo.transformOffset = 0;
 
-		ImmediateSubmit(
-			FOnImmediateSubmit::CreateLambda([&](FCommandBuffer& cmd)
-			{
-				const vk::AccelerationStructureBuildRangeInfoKHR* buildRangeInfoPtr = &buildRangeInfo;
-				cmd.mVkCommandBuffer.buildAccelerationStructuresKHR(1, &buildGeometryInfo, &buildRangeInfoPtr);
-			})
-		);
+		ImmediateSubmit([&](CommandBuffer* cmd)
+		{
+			const vk::AccelerationStructureBuildRangeInfoKHR* buildRangeInfoPtr = &buildRangeInfo;
+			cmd->mVkCommandBuffer.buildAccelerationStructuresKHR(1, &buildGeometryInfo, &buildRangeInfoPtr);
+		});
 
 		DestroyBuffer(scratchBufferHandle);
 		return handle;
 	}
 
-	THandle<FTLAS> GPUDevice::CreateTLAS(const FTLASBuilder& builder)
+	THandle<TLAS> GPUDevice::CreateTLAS(const TLASBuilder& builder)
 	{
-		THandle<FTLAS> handle = mTLASPool.Acquire();
-		FTLAS* tlas = mTLASPool.Get(handle);
+		THandle<TLAS> handle = mTLASPool.Acquire();
+		TLAS* tlas = mTLASPool.Get(handle);
 		tlas->mName = builder.mName;
 		tlas->mType = EAccelerationStructureType::TLAS;
 
@@ -631,13 +976,13 @@ namespace Turbo
 
 		// Create storage buffer
 		const std::string storageBufferName = fmt::format("{}_Storage", builder.mName);
-		FBufferBuilder bufferBuilder = {
+		BufferBuilder bufferBuilder = {
 			.mBufferFlags = EBufferFlags::AccelerationStructureStorage,
 			.mSize = sizeInfo.accelerationStructureSize,
 			.mName = builder.mName
 		};
 		tlas->mBuffer = CreateBuffer(bufferBuilder);
-		const FBuffer* storageBuffer = AccessBuffer(tlas->mBuffer);
+		const Buffer* storageBuffer = AccessBuffer(tlas->mBuffer);
 
 		// Create TLAS
 		vk::AccelerationStructureCreateInfoKHR createInfo = {};
@@ -656,7 +1001,27 @@ namespace Turbo
 		return handle;
 	}
 
-	FAccelerationStructureSizeInfo GPUDevice::CalculateTLASSize(const FTLASBuilder& builder) const
+	void GPUDevice::CreateCommandBuffer(VkCommandPool mVkCommandPool, FName mName, CommandBuffer* OutCommandBuffer)
+	{
+		const VkCommandBufferAllocateInfo allocateInfo = {
+			.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+			.pNext = nullptr,
+			.commandPool = vkCommandPool,
+			.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+			.commandBufferCount = 1,
+		};
+
+		TURBO_CHECK(OutCommandBuffer)
+		&OutCommandBuffer = {
+			.mGpu = this,
+			.mName = builder.mName,
+		};
+
+		vkAllocateCommandBuffers(mVkDevice, &allocateInfo, &OutCommandBuffer->mVkCommandBuffer);
+		SetResourceName(VK_OBJECT_TYPE_COMMAND_BUFFER, (u64)OutCommandBuffer->mVkCommandBuffer, OutCommandBuffer.mName);
+	}
+
+	AccelerationStructureSizeInfo GPUDevice::CalculateTLASSize(const TLASBuilder& builder) const
 	{
 		vk::AccelerationStructureGeometryInstancesDataKHR instancesData = {};
 		instancesData.arrayOfPointers = false;
@@ -683,11 +1048,11 @@ namespace Turbo
 			.mUpdateScratchSize = sizeInfo.updateScratchSize
 		};
 	}
-	void GPUDevice::ResetDescriptorPool(THandle<FDescriptorPool> descriptorPoolHandle)
+	void GPUDevice::ResetDescriptorPool(THandle<DescriptorPool> descriptorPoolHandle)
 	{
 		TRACE_ZONE_SCOPED()
 
-		FDescriptorPool* descriptorPool = AccessDescriptorPool(descriptorPoolHandle);
+		DescriptorPool* descriptorPool = AccessDescriptorPool(descriptorPoolHandle);
 		TURBO_CHECK(descriptorPool)
 
 		CHECK_VULKAN_HPP(mVkDevice.resetDescriptorPool(descriptorPool->mVkDescriptorPool));
@@ -700,9 +1065,9 @@ namespace Turbo
 		descriptorPool->mDescriptorSets.clear();
 	}
 
-	void GPUDevice::DestroyBuffer(THandle<FBuffer> handle)
+	void GPUDevice::DestroyBuffer(THandle<Buffer> handle)
 	{
-		const FBuffer* buffer = AccessBuffer(handle);
+		const Buffer* buffer = AccessBuffer(handle);
 		TURBO_CHECK(buffer);
 
 		TURBO_LOG(LogGPUDevice, Display, "Destroying {} buffer.", buffer->mName);
@@ -712,13 +1077,13 @@ namespace Turbo
 		destroyer.mVkBuffer = buffer->mVkBuffer;
 		destroyer.mAllocation = buffer->mAllocation;
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 	}
 
-	void GPUDevice::DestroyTexture(THandle<FTexture> handle)
+	void GPUDevice::DestroyTexture(THandle<Texture> handle)
 	{
-		const FTexture* texture = AccessTexture(handle);
+		const Texture* texture = AccessTexture(handle);
 		TURBO_CHECK(texture)
 
 		TURBO_LOG(LogGPUDevice, Display, "Destroying {} texture.", texture->mName);
@@ -727,15 +1092,15 @@ namespace Turbo
 		destroyer.mHandle = handle;
 		destroyer.mImage = texture->mVkImage;
 		destroyer.mImageView = texture->mVkImageView;
-		destroyer.mImageAllocation = texture->mImageAllocation;
+		destroyer.mImageAllocation = texture->mAllocation;
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 	}
 
-	void GPUDevice::DestroySampler(THandle<FSampler> handle)
+	void GPUDevice::DestroySampler(THandle<Sampler> handle)
 	{
-		const FSampler* sampler = AccessSampler(handle);
+		const Sampler* sampler = AccessSampler(handle);
 		TURBO_CHECK(sampler)
 
 		TURBO_LOG(LogGPUDevice, Display, "Destroying {} sampler.", sampler->mName);
@@ -744,13 +1109,13 @@ namespace Turbo
 		destroyer.mHandle = handle;
 		destroyer.mVkSampler = sampler->mVkSampler;
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 	}
 
-	void GPUDevice::DestroyPipeline(THandle<FPipeline> handle)
+	void GPUDevice::DestroyPipeline(THandle<Pipeline> handle)
 	{
-		const FPipeline* pipeline = AccessPipeline(handle);
+		const Pipeline* pipeline = AccessPipeline(handle);
 		TURBO_CHECK(pipeline);
 
 		FPipelineDestroyer destroyer = {};
@@ -758,41 +1123,41 @@ namespace Turbo
 		destroyer.mLayout = pipeline->mVkLayout;
 		destroyer.mHandle = handle;
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 
 		DestroyShaderState(pipeline->mShaderState);
 	}
 
-	void GPUDevice::DestroyDescriptorPool(THandle<FDescriptorPool> handle)
+	void GPUDevice::DestroyDescriptorPool(THandle<DescriptorPool> handle)
 	{
-		const FDescriptorPool* descriptorPool = AccessDescriptorPool(handle);
+		const DescriptorPool* descriptorPool = AccessDescriptorPool(handle);
 		TURBO_CHECK(descriptorPool)
 
 		FDescriptorPoolDestroyer destroyer = {};
 		destroyer.mVkDescriptorPool = descriptorPool->mVkDescriptorPool;
 		destroyer.mhandle = handle;
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 	}
 
-	void GPUDevice::DestroyDescriptorSetLayout(THandle<FDescriptorSetLayout> handle)
+	void GPUDevice::DestroyDescriptorSetLayout(THandle<DescriptorSetLayout> handle)
 	{
-		const FDescriptorSetLayout* layout = AccessDescriptorSetLayout(handle);
+		const DescriptorSetLayout* layout = AccessDescriptorSetLayout(handle);
 		TURBO_CHECK(layout)
 
 		FDescriptorSetLayoutDestroyer destroyer = {};
 		destroyer.mVkLayout = layout->mVkLayout;
 		destroyer.mHandle = layout->mHandle;
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 	}
 
-	void GPUDevice::DestroyShaderState(THandle<FShaderState> handle)
+	void GPUDevice::DestroyShaderState(THandle<ShaderState> handle)
 	{
-		const FShaderState* shaderState = AccessShaderState(handle);
+		const ShaderState* shaderState = AccessShaderState(handle);
 		TURBO_CHECK(shaderState)
 
 		FShaderStateDestroyer destroyer = {};
@@ -804,27 +1169,27 @@ namespace Turbo
 			destroyer.mModules[shaderId] = shaderState->mShaderStageCrateInfo[shaderId].module;
 		}
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 	}
 
-	void GPUDevice::DestroyBLAS(THandle<FBLAS> handle)
+	void GPUDevice::DestroyBLAS(THandle<BLAS> handle)
 	{
-      FBLAS* blas = mBLASPool.Get(handle);
+      BLAS* blas = mBLASPool.Get(handle);
       TURBO_CHECK(blas)
 
       DestroyAccelerationStructure(handle, blas);
 	}
 
-	void GPUDevice::DestroyTLAS(THandle<FTLAS> handle)
+	void GPUDevice::DestroyTLAS(THandle<TLAS> handle)
 	{
-      FTLAS* tlas = mTLASPool.Get(handle);
+      TLAS* tlas = mTLASPool.Get(handle);
       TURBO_CHECK(tlas)
 
       DestroyAccelerationStructure(handle, tlas);
 	}
 
-	void GPUDevice::DestroyAccelerationStructure(FHandle handle, FAccelerationStructure* accelerationStructure)
+	void GPUDevice::DestroyAccelerationStructure(FHandle handle, AccelerationStructure* accelerationStructure)
 	{
 		TURBO_CHECK(handle.IsValid())
 
@@ -834,185 +1199,14 @@ namespace Turbo
 		destroyer.mHandle = handle;
 		destroyer.mType = accelerationStructure->mType;
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.RequestDestroy(destroyer);
 	}
 
-	void GPUDevice::AddOnDestroyCallback(FOnDestroy::Delegate&& delegate)
+	void GPUDevice::AddOnDestroyCallback(OnDestroyEvent::Delegate&& delegate)
 	{
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 		frameData.mDestroyQueue.OnDestroy().Add(std::move(delegate));
-	}
-
-	vkb::Instance GPUDevice::CreateVkInstance(const std::vector<ConstString>& requiredExtensions)
-	{
-		// Copy by design
-		std::vector<ConstString> enableExtensions = requiredExtensions;
-
-#if WITH_DEBUG_RENDERING_FEATURES
-		enableExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-#endif // WITH_DEBUG_RENDERING_FEATURES
-
-		vkb::InstanceBuilder instanceBuilder;
-		instanceBuilder
-			.set_app_name("TurboEngine")
-			.enable_extensions(enableExtensions)
-#if WITH_VALIDATION_LAYERS
-			.request_validation_layers(true)
-			.set_debug_callback(&GPUDevice::ValidationLayerCallback)
-#endif // WITH_VALIDATION_LAYERS
-			.require_api_version(kVulkanVersion);
-
-
-		vkb::Result<vkb::Instance> buildInstanceResult = instanceBuilder.build();
-		TURBO_CHECK_MSG(buildInstanceResult, "Vulkan Instance Creation failed. Reason: {}", buildInstanceResult.error().message())
-
-		mVkInstance = buildInstanceResult.value();
-		mVkDebugUtilsMessenger = buildInstanceResult.value().debug_messenger;
-
-		return buildInstanceResult.value();
-	}
-
-	vkb::PhysicalDevice GPUDevice::SelectPhysicalDevice(const vkb::Instance& builtInstance)
-	{
-		TURBO_CHECK(mVkWindowSurface)
-
-		vk::PhysicalDeviceFeatures deviceFeatures = {};
-		deviceFeatures.textureCompressionBC = true;
-		deviceFeatures.shaderFloat64 = true;
-		deviceFeatures.shaderInt64 = true;
-		deviceFeatures.multiDrawIndirect = true;
-
-		vk::PhysicalDeviceVulkan11Features device11Features = {};
-		device11Features.shaderDrawParameters = true;
-
-		vk::PhysicalDeviceVulkan12Features device12Features = {};
-		device12Features.bufferDeviceAddress = true;
-		device12Features.descriptorIndexing = true;
-		device12Features.descriptorBindingPartiallyBound = true;
-		device12Features.runtimeDescriptorArray = true;
-		device12Features.scalarBlockLayout = true;
-		device12Features.descriptorBindingSampledImageUpdateAfterBind = true;
-		device12Features.descriptorBindingStorageImageUpdateAfterBind = true;
-		device12Features.descriptorBindingUniformBufferUpdateAfterBind = true;
-		device12Features.descriptorBindingStorageBufferUpdateAfterBind = true;
-		device12Features.storagePushConstant8 = true;
-		device12Features.shaderInt8 = true;
-		device12Features.drawIndirectCount = true;
-
-		vk::PhysicalDeviceVulkan13Features device13Features = {};
-		device13Features.dynamicRendering = true;
-		device13Features.synchronization2 = true;
-
-		vk::PhysicalDeviceAccelerationStructureFeaturesKHR accelerationStructureFeatures = {};
-		accelerationStructureFeatures.accelerationStructure = true;
-		accelerationStructureFeatures.descriptorBindingAccelerationStructureUpdateAfterBind = true;
-
-		vk::PhysicalDeviceRayTracingPipelineFeaturesKHR rayTracingPipelineFeatures = {};
-		rayTracingPipelineFeatures.rayTracingPipeline = true;
-
-		vk::PhysicalDeviceRayQueryFeaturesKHR rayQueryFeatures = {};
-		rayQueryFeatures.rayQuery = true;
-
-		vkb::PhysicalDeviceSelector physicalDeviceSelector(builtInstance);
-		physicalDeviceSelector
-			.set_surface(mVkWindowSurface)
-			.require_present(true)
-			.set_required_features(deviceFeatures)
-			.set_required_features_11(device11Features)
-			.set_required_features_12(device12Features)
-			.set_required_features_13(device13Features)
-			.set_minimum_version(1, 3)
-			.prefer_gpu_device_type(vkb::PreferredDeviceType::discrete)
-		// Required to present image
-			.add_required_extension(VK_KHR_SWAPCHAIN_EXTENSION_NAME)
-		// Ray tracing required extensions
-			.add_required_extension(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME)
-			.add_required_extension(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME)
-			.add_required_extension_features(accelerationStructureFeatures)
-			.add_required_extension(VK_KHR_RAY_TRACING_PIPELINE_EXTENSION_NAME)
-			.add_required_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME)
-			.add_required_extension_features(rayTracingPipelineFeatures)
-			.add_required_extension_features(rayQueryFeatures)
-		;
-
-		vkb::Result<vkb::PhysicalDevice> selectPhysicalDeviceResult = physicalDeviceSelector.select();
-		TURBO_CHECK_MSG(selectPhysicalDeviceResult, "Physical device selection failed. Reason: {}", selectPhysicalDeviceResult.error().message())
-
-		vkb::PhysicalDevice physicalDevice = selectPhysicalDeviceResult.value();
-
-		mVkPhysicalDevice = physicalDevice;
-		TURBO_LOG(LogGPUDevice, Info, "Selected {} as primary physical device.", physicalDevice.name);
-
-		mVkPhysicalDeviceProperties = mVkPhysicalDevice.getProperties();
-		mVkRayTracingPipelineProperties.pNext = &mVkAccelerationStructureProperties;
-
-		vk::PhysicalDeviceProperties2 properties2 = {};
-		properties2.pNext = &mVkRayTracingPipelineProperties;
-		mVkPhysicalDevice.getProperties2(&properties2);
-
-		// Get max supported MSAA samples.
-		const vk::Flags<vk::SampleCountFlagBits> supportedSamples =
-			mVkPhysicalDeviceProperties.limits.framebufferColorSampleCounts
-			& mVkPhysicalDeviceProperties.limits.framebufferDepthSampleCounts;
-
-		if (supportedSamples & vk::SampleCountFlagBits::e8)
-		{
-			mMaxSupportedSampleCount = EMSAASamples::Eight;
-		}
-		else if (supportedSamples & vk::SampleCountFlagBits::e4)
-		{
-			mMaxSupportedSampleCount = EMSAASamples::Four;
-		}
-		else if (supportedSamples & vk::SampleCountFlagBits::e2)
-		{
-			mMaxSupportedSampleCount = EMSAASamples::Two;
-		}
-
-		return physicalDevice;
-	}
-
-	vkb::Device GPUDevice::CreateDevice(const vkb::PhysicalDevice& physicalDevice)
-	{
-		vkb::DeviceBuilder deviceBuilder(physicalDevice);
-		vkb::Result<vkb::Device> buildDeviceResult = deviceBuilder.build();
-		TURBO_CHECK_MSG(buildDeviceResult, "Device creation failed. Reason: {}", buildDeviceResult.error().message())
-
-		mVkDevice = buildDeviceResult.value();
-
-		auto GetQueue = [&](vkb::QueueType queueType, vk::Queue& OutQueue, u32& OutFamilyIndex)
-		{
-			vkb::Result<VkQueue> getQueueResult = buildDeviceResult->get_dedicated_queue(queueType);
-			if (getQueueResult.has_value() == false)
-			{
-				getQueueResult = buildDeviceResult->get_queue(queueType);
-			}
-			TURBO_CHECK_MSG(getQueueResult, "{} Queue query failed. Reason: {}", magic_enum::enum_name(queueType), getQueueResult.error().message())
-			OutQueue = getQueueResult.value();
-
-			vkb::Result<u32> getQueueIndexResult = buildDeviceResult->get_dedicated_queue_index(queueType);
-			if (getQueueIndexResult.has_value() == false)
-			{
-				getQueueIndexResult = buildDeviceResult->get_queue_index(queueType);
-			}
-			TURBO_CHECK_MSG(getQueueIndexResult, "{} Queue family query failed. Reason: {}", magic_enum::enum_name(queueType), getQueueIndexResult.error().message())
-			OutFamilyIndex = getQueueIndexResult.value();
-		};
-
-		GetQueue(vkb::QueueType::graphics, mVkGraphicsQueue, mVkGraphicsQueueFamilyIndex);
-		GetQueue(vkb::QueueType::compute, mVkComputeQueue, mVkComputeQueueFamilyIndex);
-		GetQueue(vkb::QueueType::transfer, mVkTransferQueue, mVkTransferQueueFamilyIndex);
-
-		const u32 presentQueueFamily = buildDeviceResult->get_queue_index(vkb::QueueType::present).value();
-
-		TURBO_CHECK_MSG(
-			mVkGraphicsQueueFamilyIndex == presentQueueFamily,
-			"Graphics queue family ({}) is different than present queue family ({}).",
-			mVkGraphicsQueueFamilyIndex,
-			presentQueueFamily
-		)
-
-		return buildDeviceResult.value();
 	}
 
 	std::array<FName, kMaxSwapChainImages> CreateSwapChainTexturesNames()
@@ -1066,8 +1260,8 @@ namespace Turbo
 
 		for (u32 imageId = 0; imageId < mNumSwapChainImages; ++imageId)
 		{
-			THandle<FTexture> handle = mTexturePool.Acquire();
-			FTexture* texture = mTexturePool.Get(handle);
+			THandle<Texture> handle = mTexturePool.Acquire();
+			Texture* texture = mTexturePool.Get(handle);
 			*texture = {};
 			texture->mVkImage = builtImages[imageId];
 			texture->mVkImageView = builtImageViews[imageId];
@@ -1094,20 +1288,6 @@ namespace Turbo
 
 	void GPUDevice::CreateVulkanMemoryAllocator()
 	{
-		vma::AllocatorCreateInfo createInfo = {};
-		createInfo.setPhysicalDevice(mVkPhysicalDevice);
-		createInfo.setDevice(mVkDevice);
-		createInfo.setInstance(mVkInstance);
-
-		createInfo.flags = vma::AllocatorCreateFlagBits::eBufferDeviceAddress;
-
-		vma::VulkanFunctions vulkanFunctions{};
-		vulkanFunctions.setVkGetInstanceProcAddr(VULKAN_HPP_DEFAULT_DISPATCHER.vkGetInstanceProcAddr);
-		vulkanFunctions.setVkGetDeviceProcAddr(VULKAN_HPP_DEFAULT_DISPATCHER.vkGetDeviceProcAddr);
-
-		createInfo.pVulkanFunctions = &vulkanFunctions;
-
-		CHECK_VULKAN_RESULT(mVmaAllocator, vma::createAllocator(createInfo));
 	}
 
 	void GPUDevice::CreateFrameDatas()
@@ -1119,7 +1299,7 @@ namespace Turbo
 
 		for (u32 frameDataId = 0; frameDataId < mFrameDatas.size(); ++frameDataId)
 		{
-			FBufferedFrameData& frameData = mFrameDatas[frameDataId];
+			BufferedFrameData& frameData = mFrameDatas[frameDataId];
 
 			CHECK_VULKAN_RESULT(frameData.mCommandBufferExecutedFence, mVkDevice.createFence(fenceCreateInfo));
 			CHECK_VULKAN_RESULT(frameData.mImageAcquiredSemaphore, mVkDevice.createSemaphore(semaphoreCreateInfo));
@@ -1132,45 +1312,14 @@ namespace Turbo
 		}
 	}
 
-	vk::CommandPool GPUDevice::CreateCommandPool(u32 queueFamilyIndex, vk::CommandPoolCreateFlags createFlags)
-	{
-		vk::CommandPoolCreateInfo createInfo = {};
-		createInfo.setQueueFamilyIndex(queueFamilyIndex);
-		createInfo.setFlags(createFlags);
-
-		vk::CommandPool pool;
-		CHECK_VULKAN_RESULT(pool, mVkDevice.createCommandPool(createInfo));
-
-		return pool;
-	}
-
-	TUniquePtr<FCommandBuffer> GPUDevice::CreateCommandBuffer(const FCommandBufferBuilder& builder)
-	{
-		vk::CommandBufferAllocateInfo allocateInfo = {};
-		allocateInfo.commandPool = builder.mVkCommandPool;
-		allocateInfo.commandBufferCount = 1;
-		allocateInfo.level = builder.bPrimaryBuffer ? vk::CommandBufferLevel::ePrimary : vk::CommandBufferLevel::eSecondary;
-
-		std::vector<vk::CommandBuffer> commandBuffers;
-		CHECK_VULKAN_RESULT(commandBuffers, mVkDevice.allocateCommandBuffers(allocateInfo));
-
-		TUniquePtr<FCommandBuffer> result = MakeUnique<FCommandBuffer>();
-		result->mGpu = this;
-		result->mVkCommandBuffer = commandBuffers.front();
-
-		SetResourceName(result->mVkCommandBuffer, builder.mName);
-
-		return result;
-	}
-
-	vk::PresentModeKHR GPUDevice::GetBestPresentMode()
+	vk::PresentModeKHR GPUDevice::GetBestPresentMode(bool bVSync)
 	{
 		TURBO_CHECK(mVkWindowSurface)
 
 		std::vector<vk::PresentModeKHR> supportedModes;
 		CHECK_VULKAN_RESULT(supportedModes, mVkPhysicalDevice.getSurfacePresentModesKHR(mVkWindowSurface));
 
-		if (mbVSync)
+		if (bVSync)
 		{
 			if (std::ranges::find(supportedModes, vk::PresentModeKHR::eImmediate) != supportedModes.end())
 			{
@@ -1255,14 +1404,14 @@ namespace Turbo
 	{
 		TRACE_ZONE_SCOPED()
 
-		mPerFrameArena.Clear();
+		mArena.Clear();
 
 		if (mbRequestedSwapchainResize)
 		{
 			ResizeSwapChain(engine->mWindow->GetFrameBufferSize());
 		}
 
-		FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 
 		// Wait for previous frame fence, and reset it
 		const vk::Fence renderCompleteFence = frameData.mCommandBufferExecutedFence;
@@ -1295,9 +1444,9 @@ namespace Turbo
 	{
 		TRACE_ZONE_SCOPED()
 
-		const FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		const BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
 
-		FCommandBuffer& cmd = *frameData.mMainCommandBuffer;
+		CommandBuffer& cmd = *frameData.mMainCommandBuffer;
 		TRACE_GPU_COLLECT(mTraceGpuCtx, cmd);
 
 		cmd.End();
@@ -1316,7 +1465,15 @@ namespace Turbo
 		TRACE_ZONE_END(QueueSubmit)
 
 		// Present swapchain texture
-		const vk::PresentInfoKHR presentInfo = VkInit::PresentInfo(mVkSwapchain, submitSemaphore, mCurrentSwapchainImageIndex);
+		VkPresentInfoKHR presentInfo = {};
+		result.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+		result.pNext = nullptr;
+
+		result.swapchainCount = 1;
+		result.pSwapchains = &swapChain;
+		result.waitSemaphoreCount = 1;
+		result.pWaitSemaphores = &waitSemaphore;
+		result.pImageIndices = &imageIndex;
 
 		TRACE_ZONE(VKPresent, "Vulkan Present Frame")
 		const vk::Result presentResult = mVkGraphicsQueue.presentKHR(&presentInfo);
@@ -1331,8 +1488,8 @@ namespace Turbo
 		CHECK_VULKAN_HPP_MSG(presentResult, "Cannot present swapchain image.");
 
 		TURBO_CHECK(mNumSwapChainImages > 0)
-		mBufferedFrameId = (mBufferedFrameId + 1) % kMaxFramesInFlight;
-		++mRenderedFrames;
+		mFrameInFlight = (mFrameInFlight + 1) % kMaxFramesInFlight;
+		++mNumRenderedFrames;
 
 		return true;
 	}
@@ -1342,10 +1499,15 @@ namespace Turbo
 		return mFrameDatas[mBufferedFrameId].mVkCommandPool;
 	}
 
-	FCommandBuffer& GPUDevice::GetMainCommandBuffer() const
+	CommandBuffer& GPUDevice::GetMainCommandBuffer() const
 	{
 		return *mFrameDatas[mBufferedFrameId].mMainCommandBuffer;
 	}
+
+   THandle<Texture> GPUDevice::GetPresentImage() const
+   {
+       return mSwapChainImages[mFrameInFlight];
+   }
 
 	void GPUDevice::UpdateBindlessResources()
 	{
@@ -1355,7 +1517,7 @@ namespace Turbo
 		std::vector<vk::WriteDescriptorSet> descriptorWrites;
 		descriptorWrites.reserve(mBindlessResourcesToUpdate.size() * 2);
 
-		const FDescriptorSet* targetDescriptorSet = AccessDescriptorSet(mBindlessResourcesSet);
+		const DescriptorSet* targetDescriptorSet = AccessDescriptorSet(mBindlessResourcesSet);
 
 		std::vector<vk::DescriptorImageInfo> imageBindings;
 		imageBindings.reserve(mBindlessResourcesToUpdate.size() * 2);
@@ -1372,7 +1534,7 @@ namespace Turbo
 			{
 			case EResourceType::RWTexture:
 				{
-					const FTexture* textureToBind = AccessTexture(THandle<FTexture>(request.mHandle));
+					const Texture* textureToBind = AccessTexture(THandle<Texture>(request.mHandle));
 					writeDescriptorSet.descriptorType = vk::DescriptorType::eStorageImage;
 					writeDescriptorSet.dstBinding = BindlessResourcesBindings::kStorageImage;
 
@@ -1389,7 +1551,7 @@ namespace Turbo
 				}
 			case EResourceType::Texture:
 				{
-					const FTexture* textureToBind = AccessTexture(THandle<FTexture>(request.mHandle));
+					const Texture* textureToBind = AccessTexture(THandle<Texture>(request.mHandle));
 					writeDescriptorSet.descriptorType = vk::DescriptorType::eSampledImage;
 					writeDescriptorSet.dstBinding = BindlessResourcesBindings::kSampledImage;
 
@@ -1451,44 +1613,36 @@ namespace Turbo
 	void GPUDevice::WaitIdle() const
 	{
 		TRACE_ZONE_SCOPED()
-
 		CHECK_VULKAN_HPP(mVkDevice.waitIdle());
 	}
 
-	void GPUDevice::ImmediateSubmit(const FOnImmediateSubmit& immediateSubmitDelegate)
+	void GPUDevice::ImmediateSubmitBegin()
 	{
-		if (immediateSubmitDelegate.IsBound())
-		{
-			TRACE_ZONE_SCOPED_N("Immediate submit")
+   	TRACE_ZONE_SCOPED_N("Immediate submit")
 
-			CHECK_VULKAN_HPP(mVkDevice.resetFences({mImmediateCommandsFence}));
-			CHECK_VULKAN_HPP(mVkDevice.resetCommandPool(mImmediateCommandsPool));
+   	CHECK_VULKAN_HPP(mVkDevice.resetFences({mImmediateCommandsFence}));
+   	CHECK_VULKAN_HPP(mVkDevice.resetCommandPool(mImmediateCommandsPool));
 
-			mImmediateCommandsBuffer->Begin();
-			immediateSubmitDelegate.Execute(*mImmediateCommandsBuffer);
-			mImmediateCommandsBuffer->End();
+   	mImmediateCommandsBuffer->Begin();
+	}
 
-			const vk::CommandBufferSubmitInfo bufferSubmitInfo = mImmediateCommandsBuffer->CreateSubmitInfo();
-			const vk::SubmitInfo2 submitInfo = VkInit::SubmitInfo(bufferSubmitInfo, nullptr, nullptr);
+	void GPUDevice::ImmediateSubmitEnd()
+	{
+   	mImmediateCommandsBuffer->End();
 
-			{
-				TRACE_ZONE_SCOPED_N("Queue submit")
-				CHECK_VULKAN_HPP(mVkGraphicsQueue.submit2(1, &submitInfo, mImmediateCommandsFence));
-			}
+   	const vk::CommandBufferSubmitInfo bufferSubmitInfo = mImmediateCommandsBuffer->CreateSubmitInfo();
+   	const vk::SubmitInfo2 submitInfo = VkInit::SubmitInfo(bufferSubmitInfo, nullptr, nullptr);
 
-			{
-				TRACE_ZONE_SCOPED_N("Wait for fence")
-				CHECK_VULKAN_HPP(mVkDevice.waitForFences({mImmediateCommandsFence}, vk::True, kDefaultTimeout));
-			}
-		}
+   	CHECK_VULKAN_HPP(mVkGraphicsQueue.submit2(1, &submitInfo, mImmediateCommandsFence));
+   	CHECK_VULKAN_HPP(mVkDevice.waitForFences({mImmediateCommandsFence}, vk::True, kDefaultTimeout));
 	}
 
 	void GPUDevice::SubmitMainCommandBufferAndWaitIdle()
 	{
 		TRACE_ZONE_SCOPED()
 
-		const FBufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
-		FCommandBuffer& cmd = *frameData.mMainCommandBuffer;
+		const BufferedFrameData& frameData = mFrameDatas[mBufferedFrameId];
+		CommandBuffer& cmd = *frameData.mMainCommandBuffer;
 		cmd.End();
 
 		const vk::CommandBufferSubmitInfo cmdSubmitInfo = cmd.CreateSubmitInfo();
@@ -1509,7 +1663,7 @@ namespace Turbo
 
 		for (u32 imageId = 0; imageId < mNumSwapChainImages; ++imageId)
 		{
-			FTexture* texture = AccessTexture(mSwapChainTextures[imageId]);
+			Texture* texture = AccessTexture(mSwapChainTextures[imageId]);
 			mVkDevice.destroyImageView(texture->mVkImageView);
 			mTexturePool.Release(mSwapChainTextures[imageId]);
 
@@ -1582,309 +1736,39 @@ namespace Turbo
 		}
 	}
 
-	void GPUDevice::InitVulkanTexture(const FTextureBuilder& builder, THandle<FTexture> handle)
-	{
-		FTexture* texture = AccessTexture(handle);
-
-		*texture = {
-			.mFlags = builder.mFlags
-		};
-
-		texture->mFormat = builder.mFormat;
-
-		texture->mWidth = builder.mWidth;
-		texture->mHeight = builder.mHeight;
-		texture->mDepth = builder.mDepth;
-		texture->mNumMips = builder.mNumMips;
-
-		texture->mHandle = handle;
-		texture->mName = builder.mName;
-
-		vk::ImageCreateInfo imageCreateInfo = {};
-		imageCreateInfo.format = builder.mFormat;
-		imageCreateInfo.imageType = ToVkImageType(builder.mType);
-		imageCreateInfo.extent.width = builder.mWidth;
-		imageCreateInfo.extent.height = builder.mHeight;
-		imageCreateInfo.extent.depth = builder.mDepth;
-		imageCreateInfo.mipLevels = builder.mNumMips;
-		imageCreateInfo.arrayLayers = 1;
-		imageCreateInfo.samples = ToVkSampleCountBits(builder.mNumSamples);
-		imageCreateInfo.tiling = vk::ImageTiling::eOptimal;
-
-		const bool bRenderTarget = (builder.mFlags & ETextureFlags::RenderTarget) != ETextureFlags::Invalid;
-		const bool bStorageImage = (builder.mFlags & ETextureFlags::StorageImage) != ETextureFlags::Invalid;
-
-		using EImgUsage = vk::ImageUsageFlagBits;
-
-		imageCreateInfo.usage = EImgUsage::eSampled;
-		imageCreateInfo.usage |= bStorageImage ? EImgUsage::eStorage : static_cast<EImgUsage>(0);
-		if (TextureFormat::HasDepthOrStencil(builder.mFormat))
-		{
-			imageCreateInfo.usage |= EImgUsage::eDepthStencilAttachment;
-		}
-		else
-		{
-			imageCreateInfo.usage |= EImgUsage::eTransferDst;
-			imageCreateInfo.usage |= bRenderTarget || bStorageImage ? EImgUsage::eTransferSrc : static_cast<EImgUsage>(0);
-			imageCreateInfo.usage |= bRenderTarget ? EImgUsage::eColorAttachment : static_cast<EImgUsage>(0);
-		}
-
-		if ((builder.mFlags & ETextureFlags::TransientAttachment) != ETextureFlags::Invalid)
-		{
-			TURBO_CHECK(bRenderTarget)
-			imageCreateInfo.usage |= EImgUsage::eTransientAttachment;
-		}
-
-		imageCreateInfo.sharingMode = vk::SharingMode::eExclusive;
-		imageCreateInfo.initialLayout = vk::ImageLayout::eUndefined;
-
-		vma::AllocationCreateInfo imageAllocationInfo = {};
-		imageAllocationInfo.usage = vma::MemoryUsage::eAutoPreferDevice;
-		imageAllocationInfo.requiredFlags = vk::MemoryPropertyFlagBits::eDeviceLocal;
-
-		{
-			std::pair<vma::Allocation, vk::Image> allocationResult;
-			CHECK_VULKAN_RESULT(allocationResult, mVmaAllocator.createImage(imageCreateInfo, imageAllocationInfo))
-			std::tie(texture->mImageAllocation, texture->mVkImage) = allocationResult;
-		}
-
-		SetResourceName(texture->mVkImage, texture->mName);
-
-		vk::ImageViewCreateInfo viewCreateInfo = {};
-		viewCreateInfo.image = texture->mVkImage;
-		viewCreateInfo.viewType = ToVkImageViewType(builder.mType);
-		viewCreateInfo.format = builder.mFormat;
-		viewCreateInfo.subresourceRange.aspectMask =
-			TextureFormat::HasDepthOrStencil(builder.mFormat) ? vk::ImageAspectFlagBits::eDepth : vk::ImageAspectFlagBits::eColor;
-		viewCreateInfo.subresourceRange.levelCount = builder.mNumMips;
-		viewCreateInfo.subresourceRange.layerCount = 1;
-
-
-		CHECK_VULKAN_RESULT(texture->mVkImageView, mVkDevice.createImageView(viewCreateInfo));
-
-		SetResourceName(texture->mVkImageView, builder.mName);
-
-		if (builder.mbBindTexture)
-		{
-			mBindlessResourcesToUpdate.emplace_back(EResourceType::Texture, handle.GetIndex(), handle);
-			texture->mBindIndex = handle.GetIndex();
-
-			if ((builder.mFlags & ETextureFlags::StorageImage) != ETextureFlags::Invalid)
-			{
-				mBindlessResourcesToUpdate.emplace_back(EResourceType::RWTexture, handle.GetIndex(), handle);
-				texture->mBindIndex = handle.GetIndex();
-			}
-		}
-	}
-
-	void GPUDevice::InitPipeline(const FPipelineBuilder& builder, THandle<FPipeline> handle)
-	{
-		FPipeline* pipeline = mPipelinePool.Get(handle);
-		TURBO_CHECK(pipeline)
-
-		THandle<FShaderState> shaderStateHandle = CreateShaderState(builder.mShaderStateBuilder);
-		TURBO_CHECK(shaderStateHandle)
-
-		FShaderState* shaderState = AccessShaderState(shaderStateHandle);
-		TURBO_CHECK(shaderState)
-
-		pipeline->mPipelineBuilder = new FPipelineBuilder(builder);
-		pipeline->mShaderState = shaderStateHandle;
-		pipeline->mbGraphicsPipeline = shaderState->mbGraphicsPipeline;
-		pipeline->mHandle = handle;
-		pipeline->mName = builder.mName;
-
-		std::array<vk::DescriptorSetLayout, kMaxDescriptorSetLayouts> vkLayouts;
-
-		// Bind bindless descriptor set layout
-		const FDescriptorSetLayout* bindlessSetLayout = mDescriptorSetLayoutPool.Get(mBindlessResourcesLayout);
-		TURBO_CHECK(bindlessSetLayout);
-		vkLayouts[0] = bindlessSetLayout->mVkLayout;
-
-		// Bind rest of the descriptor set layouts
-		for (u32 layoutId = 1; layoutId < builder.mNumActiveLayouts; ++layoutId)
-		{
-         FDescriptorSetLayout* layout = AccessDescriptorSetLayout(builder.mDescriptorSetLayouts[layoutId]);
-         TURBO_CHECK(layout)
-
-			vkLayouts[layoutId] = layout->mVkLayout;
-		}
-
-		vk::PushConstantRange pushConstantRange = {};
-		pushConstantRange.offset = 0;
-		pushConstantRange.size = builder.mPushConstantSize;
-
-		if (shaderState->mbGraphicsPipeline)
-		{
-			pushConstantRange.stageFlags = vk::ShaderStageFlagBits::eAllGraphics;
-		}
-		else
-		{
-			pushConstantRange.stageFlags = vk::ShaderStageFlagBits::eCompute;
-		}
-
-		vk::PipelineLayoutCreateInfo pipelineLayoutCreateInfo = {};
-		pipelineLayoutCreateInfo.pSetLayouts = vkLayouts.data();
-		pipelineLayoutCreateInfo.setLayoutCount = builder.mNumActiveLayouts;
-		pipelineLayoutCreateInfo.setPushConstantRanges({pushConstantRange});
-
-		CHECK_VULKAN_RESULT(pipeline->mVkLayout, mVkDevice.createPipelineLayout(pipelineLayoutCreateInfo))
-
-		if (shaderState->mbGraphicsPipeline)
-		{
-			vk::StructureChain<vk::GraphicsPipelineCreateInfo, vk::PipelineRenderingCreateInfo> chain;
-			vk::GraphicsPipelineCreateInfo& pipelineCreateInfo = chain.get<vk::GraphicsPipelineCreateInfo>();
-			pipelineCreateInfo.pStages = shaderState->mShaderStageCrateInfo.data();
-			pipelineCreateInfo.stageCount = shaderState->mNumActiveShaders;
-			pipelineCreateInfo.layout = pipeline->mVkLayout;
-
-			// Vertex input
-			constexpr vk::PipelineVertexInputStateCreateInfo vertexInputState = {};
-			pipelineCreateInfo.pVertexInputState = &vertexInputState;
-
-			// Input Assembly
-			vk::PipelineInputAssemblyStateCreateInfo inputAssemblyState = {};
-			inputAssemblyState.topology = builder.mTopology;
-			inputAssemblyState.primitiveRestartEnable = vk::False;
-			pipelineCreateInfo.pInputAssemblyState = &inputAssemblyState;
-
-			// Color blending
-			std::array<vk::PipelineColorBlendAttachmentState, 8> colorBlendAttachments;
-			if (builder.mBlendStateBuilder.mActiveStates > 0)
-			{
-				for (u32 stateId = 0; stateId < builder.mBlendStateBuilder.mActiveStates; ++stateId)
-				{
-					const FBlendState& blendState = builder.mBlendStateBuilder.mBlendStates[stateId];
-					vk::PipelineColorBlendAttachmentState& attachment = colorBlendAttachments[stateId];
-
-					attachment.colorWriteMask = kRGBABits;
-					attachment.blendEnable = blendState.mbBlendEnabled ? vk::True : vk::False;
-
-					attachment.srcColorBlendFactor = blendState.mSourceColorBlendFactor;
-					attachment.dstColorBlendFactor = blendState.mDestinationColorBlendFactor;
-					attachment.colorBlendOp = blendState.mColorBlendOperator;
-
-					attachment.srcColorBlendFactor = blendState.mSourceAlphaBlendFactor;
-					attachment.dstColorBlendFactor = blendState.mDestinationAlphaBlendFactor;
-					attachment.colorBlendOp = blendState.mAlphaBlendOperator;
-				}
-			}
-			else
-			{
-				colorBlendAttachments[0] = vk::PipelineColorBlendAttachmentState();
-				colorBlendAttachments[0].blendEnable = vk::False;
-				colorBlendAttachments[0].colorWriteMask = kRGBABits;
-			}
-
-			vk::PipelineColorBlendStateCreateInfo colorBlending = {};
-			colorBlending.logicOpEnable = vk::False;
-			colorBlending.attachmentCount = builder.mBlendStateBuilder.mActiveStates;
-			colorBlending.pAttachments = colorBlendAttachments.data();
-
-			pipelineCreateInfo.pColorBlendState = &colorBlending;
-
-			// Depth Stencil
-			// TODO: better depth handling
-			vk::PipelineDepthStencilStateCreateInfo depthStencil = {};
-			depthStencil.depthWriteEnable = builder.mDepthStencilBuilder.mbEnableWriteDepth ? vk::True : vk::False;
-			depthStencil.depthTestEnable = builder.mDepthStencilBuilder.mbEnableDepthTest ? vk::True : vk::False;
-			depthStencil.stencilTestEnable = builder.mDepthStencilBuilder.mbEnableStencil ? vk::True : vk::False;
-			depthStencil.depthCompareOp = builder.mDepthStencilBuilder.mDepthCompareOperator;
-			depthStencil.minDepthBounds = 0.f;
-			depthStencil.maxDepthBounds = 1.f;
-
-			if (builder.mDepthStencilBuilder.mbEnableStencil)
-			{
-				TURBO_UNINPLEMENTED()
-			}
-
-			pipelineCreateInfo.pDepthStencilState = &depthStencil;
-
-			// MSAA
-			vk::PipelineMultisampleStateCreateInfo multisampleState = {};
-			multisampleState.sampleShadingEnable = builder.mMultisampleStateBuilder.bSampleShading;
-			multisampleState.rasterizationSamples = ToVkSampleCountBits(builder.mMultisampleStateBuilder.mSamples);
-
-			pipelineCreateInfo.pMultisampleState = &multisampleState;
-
-			// Rasterizer state
-			vk::PipelineRasterizationStateCreateInfo rasterizationState = {};
-			rasterizationState.depthClampEnable = vk::False;
-			rasterizationState.rasterizerDiscardEnable = vk::False;
-			rasterizationState.polygonMode = vk::PolygonMode::eFill;
-			rasterizationState.lineWidth = 1.f;
-			rasterizationState.cullMode = builder.mRasterizationBuilder.mCullMode;
-			rasterizationState.frontFace = builder.mRasterizationBuilder.mFrontFace;
-			rasterizationState.depthBiasEnable = vk::False;
-			pipelineCreateInfo.pRasterizationState = &rasterizationState;
-
-			// Tesselation (unimplemented)
-			pipelineCreateInfo.pTessellationState = nullptr;
-
-			// Viewport state (default, overridden by dynamic state)
-			vk::PipelineViewportStateCreateInfo viewportState = {};
-			viewportState.viewportCount = 1;
-			viewportState.scissorCount = 1;
-			pipelineCreateInfo.pViewportState = &viewportState;
-
-			// Dynamic states
-			std::array dynamicStates = {vk::DynamicState::eViewport, vk::DynamicState::eScissor};
-			vk::PipelineDynamicStateCreateInfo dynamicStateCreateInfo = {};
-			dynamicStateCreateInfo.setDynamicStates(dynamicStates);
-
-			pipelineCreateInfo.pDynamicState = &dynamicStateCreateInfo;
-
-			vk::PipelineRenderingCreateInfo& pipelineRendering = chain.get<vk::PipelineRenderingCreateInfo>();
-			pipelineRendering.colorAttachmentCount = builder.mPipelineRenderingBuilder.mNumColorAttachments;
-			pipelineRendering.pColorAttachmentFormats = builder.mPipelineRenderingBuilder.mColorAttachmentFormats.data();
-			pipelineRendering.depthAttachmentFormat = builder.mPipelineRenderingBuilder.mDepthAttachmentFormat;
-
-			TURBO_CHECK_MSG(builder.mBlendStateBuilder.mActiveStates == builder.mPipelineRenderingBuilder.mNumColorAttachments, "Blend states number must be the same as num color attachments.")
-			TURBO_CHECK_MSG(
-				(builder.mPipelineRenderingBuilder.mNumColorAttachments > 0
-					|| builder.mPipelineRenderingBuilder.mDepthAttachmentFormat != vk::Format::eUndefined),
-				"It must be at least 1 attachment.")
-
-			TRACE_ZONE(DriverCreatePipeline, "Driver: Create Pipeline")
-			CHECK_VULKAN_RESULT(pipeline->mVkPipeline, mVkDevice.createGraphicsPipeline(nullptr, pipelineCreateInfo));
-			TRACE_ZONE_END(DriverCreatePipeline)
-			pipeline->mVkBindPoint = vk::PipelineBindPoint::eGraphics;
-		}
-		else
-		{
-			vk::ComputePipelineCreateInfo pipelineCreateInfo = {};
-			pipelineCreateInfo.stage = shaderState->mShaderStageCrateInfo[0];
-			pipelineCreateInfo.layout = pipeline->mVkLayout;
-
-			TRACE_ZONE(DriverCreatePipeline, "Driver: Create Pipeline")
-			CHECK_VULKAN_RESULT(pipeline->mVkPipeline, mVkDevice.createComputePipeline(nullptr, pipelineCreateInfo));
-			TRACE_ZONE_END(DriverCreatePipeline)
-			pipeline->mVkBindPoint = vk::PipelineBindPoint::eCompute;
-		}
-
-		SetResourceName(pipeline->mVkPipeline, builder.mName);
-	}
-
-	void GPUDevice::UploadTextureUsingStagingBuffer(THandle<FTexture> handle, std::span<const u8> data)
+	void GPUDevice::UploadTextureUsingStagingBuffer(THandle<Texture> handle, std::span<const u8> data)
 	{
 		// Create staging buffer
-		const FBufferBuilder stagingBufferBuilder = FBufferBuilder::CreateStagingBuffer(data.size());
+		const BufferBuilder stagingBufferBuilder = BufferBuilder::CreateStagingBuffer(data.size());
 
-		const THandle<FBuffer> stagingBuffer = CreateBuffer(stagingBufferBuilder);
+		const THandle<Buffer> stagingBuffer = CreateBuffer(stagingBufferBuilder);
 		void* stagingMappedAddress = AccessBuffer(stagingBuffer)->mMappedAddress;
 		std::memcpy(stagingMappedAddress, data.data(), data.size_bytes());
 
 		// copy buffer to image
-		ImmediateSubmit(FOnImmediateSubmit::CreateLambda(
-				[&](FCommandBuffer& cmd)
-				{
-					cmd.TransitionImage(handle, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
-					cmd.CopyBufferToTexture(stagingBuffer, handle, 0, 0);
-					cmd.TransitionImage(handle, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
-				})
-		);
+		ImmediateSubmit([&](CommandBuffer* cmd)
+		{
+			cmd->TransitionImage(handle, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
+			cmd->CopyBufferToTexture(stagingBuffer, handle, 0, 0);
+			cmd->TransitionImage(handle, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
+		});
 
 		DestroyBuffer(stagingBuffer);
+	}
+
+	void GPUDevice::SetResourceName(VkObjectType type, u64 handle, const char* name)
+	{
+#if WITH_DEBUG_RENDERING_FEATURES
+		VkDebugUtilsObjectNameInfoEXT nameInfo = {
+			.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT,
+			.pNext = nullptr,
+
+			.objectType = type,
+			.objectHandle = handle,
+			.pObjectName = name,
+		};
+      vkSetDebugUtilsObjectNameEXT(mVkDevice, nameInfo);
+#endif // WITH_DEBUG_RENDERING_FEATURES
 	}
 
 	void GPUDevice::DestroyBufferImmediate(const FBufferDestroyer& destroyer)
@@ -1912,7 +1796,7 @@ namespace Turbo
 		mVkDevice.destroyPipelineLayout(destroyer.mLayout);
 		mVkDevice.destroyPipeline(destroyer.mPipeline);
 
-		FPipeline* pipeline = AccessPipeline(destroyer.mHandle);
+		Pipeline* pipeline = AccessPipeline(destroyer.mHandle);
 		delete pipeline->mPipelineBuilder;
 		pipeline->mPipelineBuilder = nullptr;
 
@@ -1944,7 +1828,7 @@ namespace Turbo
 
 	void GPUDevice::DestroyAccelerationStructureImmediate(const FAccelerationStructureDestroyer& destroyer)
 	{
-		const FBuffer* storageBuffer = AccessBuffer(destroyer.mBuffer);
+		const Buffer* storageBuffer = AccessBuffer(destroyer.mBuffer);
 
 		mVkDevice.destroyAccelerationStructureKHR(destroyer.mAccelerationStructure);
 

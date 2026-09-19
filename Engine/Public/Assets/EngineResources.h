@@ -44,14 +44,14 @@ namespace Turbo
 
 		void DestroyEngineResources(GPUDevice* gpu);
 
-		THandle<FSampler> GetDefaultLinearSampler();
-		THandle<FSampler> GetDefaultNearestNeighbourSampler();
+		THandle<Sampler> GetDefaultLinearSampler();
+		THandle<Sampler> GetDefaultNearestNeighbourSampler();
 
-		THandle<FTexture> GetWhiteTexture();
-		THandle<FTexture> GetBlackTexture();
-		THandle<FTexture> GetPlaceholderTexture();
-		THandle<FTexture> GetORMPlaceholderTexture();
-		THandle<FTexture> GetFlatNormalMapTexture();
+		THandle<Texture> GetWhiteTexture();
+		THandle<Texture> GetBlackTexture();
+		THandle<Texture> GetPlaceholderTexture();
+		THandle<Texture> GetORMPlaceholderTexture();
+		THandle<Texture> GetFlatNormalMapTexture();
 
 		THandle<FMesh> GetPlaceholderMesh();
 

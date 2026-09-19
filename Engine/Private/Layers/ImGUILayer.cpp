@@ -113,7 +113,7 @@ namespace Turbo
 		style.Colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0.8f, 0.8f, 0.8f, 0.35f);
 	}
 
-	ImGuiTexture& ImGuiLayer::FindOrRegisterTexture(THandle<FTexture> textureHandle)
+	ImGuiTexture& ImGuiLayer::FindOrRegisterTexture(THandle<Texture> textureHandle)
 	{
 		auto findTexturePredicate = [textureHandle](const ImGuiTexture& imGuiTexture)
 		{
@@ -157,10 +157,10 @@ namespace Turbo
 		ImGui_ImplSDL3_InitForVulkan(window->GetWindow());
 
 		ImGui_ImplVulkan_InitInfo initInfo = {};
-		initInfo.Instance = gpu->GetVkInstance();
-		initInfo.PhysicalDevice = gpu->GetVkPhysicalDevice();
-		initInfo.Device = gpu->GetVkDevice();
-		initInfo.Queue = gpu->GetVkQueue();
+		initInfo.Instance = gpu->mVkInstance;
+		initInfo.PhysicalDevice = gpu->mVkPhysicalDevice;
+		initInfo.Device = gpu->mVkDevice;
+		initInfo.Queue = gpu->mVkGraphicsQueue;
 		initInfo.DescriptorPoolSize = 128;
 		initInfo.MinImageCount = 2;
 		initInfo.ImageCount = 2;
@@ -171,8 +171,8 @@ namespace Turbo
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo = {.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
 
-		const FTexture* presentTexture = gpu->AccessTexture(gpu->GetPresentImage());
-		VkFormat presentTextureFormat = static_cast<VkFormat>(presentTexture->GetFormat());
+		const Texture* presentTexture = gpu->AccessTexture(gpu->GetPresentImage());
+		VkFormat presentTextureFormat = static_cast<VkFormat>(presentTexture->mFormat);
 		initInfo.PipelineInfoMain.PipelineRenderingCreateInfo.pColorAttachmentFormats = &presentTextureFormat;
 
 		initInfo.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -180,7 +180,7 @@ namespace Turbo
 		auto LoaderFunction = [](const char* functionName, void* userData)
 		{
 			const GPUDevice* gpuDevice = static_cast<GPUDevice*>(userData);
-			return gpuDevice->GetVkInstance().getProcAddr(functionName);
+			return vkGetInstanceProcAddr(gpuDevice->mVkInstance, functionName);
 		};
 
 		ImGui_ImplVulkan_LoadFunctions(kVulkanVersion, LoaderFunction, gpu);
@@ -246,13 +246,13 @@ namespace Turbo
 		}
 
 		pass->mExecutePass.BindLambda(
-			[](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+			[](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 			{
-				ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd.GetVkCommandBuffer());
+				ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd.mVkCommandBuffer);
 			}
 		);
 
-		gpu->AddOnDestroyCallback(FOnDestroy::Delegate::CreateLambda(
+		gpu->AddOnDestroyCallback(OnDestroyEvent::Delegate::CreateLambda(
 				[texturesToDestroy = std::move(mTextures)]() mutable
 				{
 					for (ImGuiTexture& imGuiTexture : texturesToDestroy)
@@ -264,15 +264,13 @@ namespace Turbo
 	}
 } // Turbo
 
-void ImGui::Texture(Turbo::GPUDevice* gpu, Turbo::ImGuiLayer* imGuiLayer, Turbo::THandle<Turbo::FTexture> textureHandle)
+void ImGui::Texture(Turbo::GPUDevice* gpu, Turbo::ImGuiLayer* imGuiLayer, Turbo::THandle<Turbo::Texture> textureHandle)
 {
-	using namespace Turbo;
+	Turbo::ImGuiTexture& imGuiTexture = imGuiLayer->FindOrRegisterTexture(textureHandle);
+	const Turbo::Texture* texture = gpu->AccessTexture(textureHandle);
 
-	ImGuiTexture& imGuiTexture = imGuiLayer->FindOrRegisterTexture(textureHandle);
-	const FTexture* texture = gpu->AccessTexture(textureHandle);
-
-	const THandle<FSampler> samplerHandle = EngineResources::GetDefaultNearestNeighbourSampler();
-	const FSampler* sampler = gpu->AccessSampler(samplerHandle);
+	const Turbo::THandle<Turbo::Sampler> samplerHandle = Turbo::EngineResources::GetDefaultNearestNeighbourSampler();
+	const Turbo::Sampler* sampler = gpu->AccessSampler(samplerHandle);
 
 	imGuiTexture.mDescriptorSet = ImGui_ImplVulkan_AddTexture(sampler->mVkSampler, texture->mVkImageView, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
 	Image(static_cast<VkDescriptorSet>(imGuiTexture.mDescriptorSet), texture->GetSize2D());

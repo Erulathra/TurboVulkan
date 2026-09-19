@@ -16,6 +16,7 @@ namespace Turbo
 	struct World;
    struct Engine;
    struct InputSystem;
+   struct ShaderCompiler;
    struct Window;
 
 	enum class EWindowEvent : u32;
@@ -61,6 +62,7 @@ namespace Turbo
 		CoreTimer* mCoreTimer;
 		Window* mWindow;
 		GPUDevice* mGPU;
+		ShaderCompiler* mShaderCompiler;
 		RenderGraph* mRenderGraph;
 		InputSystem* mInputSystem;
 

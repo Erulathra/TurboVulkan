@@ -6,6 +6,14 @@
 
 #include "spdlog/spdlog.h"
 
+/*
+ * TODO(SS): Refactor log system
+ *    * Create arena that all debug `to_string` methods would use when creating a string.
+ *    * This arena would be cleared at the end of the frame.
+ *    * We probably need an arena per thread.
+ *    * Use `printf` formatting instead of fmt
+ */
+
 // Log verbosity
 
 namespace Turbo

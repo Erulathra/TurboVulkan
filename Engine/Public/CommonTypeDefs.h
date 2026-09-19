@@ -17,19 +17,20 @@ using ByteType = std::byte;
 using fp32 = float;
 using fp64 = double;
 
-using ConstString = const char*;
+using LiteralString = const char*;
+using CString = const char*;
 
-#define I16_MIN std::numeric_limits<i16>::min();
-#define I16_MAX std::numeric_limits<i16>::max();
-#define U16_MAX std::numeric_limits<u16>::max();
+#define I16_MIN std::numeric_limits<i16>::min()
+#define I16_MAX std::numeric_limits<i16>::max()
+#define U16_MAX std::numeric_limits<u16>::max()
 
-#define I32_MIN std::numeric_limits<i32>::min();
-#define I32_MAX std::numeric_limits<i32>::max();
-#define U32_MAX std::numeric_limits<u32>::max();
+#define I32_MIN std::numeric_limits<i32>::min()
+#define I32_MAX std::numeric_limits<i32>::max()
+#define U32_MAX std::numeric_limits<u32>::max()
 
-#define I64_MIN std::numeric_limits<i64>::min();
-#define I64_MAX std::numeric_limits<i64>::max();
-#define U64_MAX std::numeric_limits<u64>::max();
+#define I64_MIN std::numeric_limits<i64>::min()
+#define I64_MAX std::numeric_limits<i64>::max()
+#define U64_MAX std::numeric_limits<u64>::max()
 
 // NOTE(SS): Probably we would get rid of this
 #define INDEX_NONE (-1)

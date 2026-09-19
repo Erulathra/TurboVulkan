@@ -240,34 +240,19 @@ namespace Turbo
 		SDL_SetWindowIcon(mSDLWindow, mWindowIconSurface);
 	}
 
-	std::vector<const char*> Window::GetVulkanRequiredExtensions()
+	char const* const* Window::GetVulkanRequiredExtensions(u32& OutExtensionsCount)
 	{
-		std::vector<const char*> Result;
-
-		u32 ExtensionsCount;
-		char const* const* ExtensionNames = SDL_Vulkan_GetInstanceExtensions(&ExtensionsCount);
-		if (ExtensionNames == nullptr)
-		{
-			LogError();
-			return Result;
-		}
-
-		for (int ExtensionId = 0; ExtensionId < ExtensionsCount; ++ExtensionId)
-		{
-			Result.push_back(ExtensionNames[ExtensionId]);
-		}
-
-		return Result;
+		return SDL_Vulkan_GetInstanceExtensions(&OutExtensionsCount);
 	}
 
-	bool Window::CreateVulkanSurface(VkInstance vulkanInstance)
+	bool Window::CreateVulkanSurface(VkInstance vkInstance, VkSurfaceKHR& outVkSurface)
 	{
-		if (mVulkanSurface)
+		if (outVkSurface)
 		{
 			return true;
 		}
 
-		if (!SDL_Vulkan_CreateSurface(mSDLWindow, vulkanInstance, nullptr, &mVulkanSurface))
+		if (!SDL_Vulkan_CreateSurface(mSDLWindow, vkInstance, nullptr, &outVkSurface))
 		{
 			TURBO_LOG(LogWindow, Error, "Window Vulkan surface creation error. Check bellow logs:");
 			LogError();
@@ -278,23 +263,8 @@ namespace Turbo
 		return true;
 	}
 
-	VkSurfaceKHR Window::GetVulkanSurface()
+	void Window::DestroyVulkanSurface(VkInstance vkInstance, VkSurfaceKHR vkSurface)
 	{
-		TURBO_CHECK(mVulkanSurface);
-
-		return mVulkanSurface;
-	}
-
-	bool Window::DestroyVulkanSurface(VkInstance vulkanInstance)
-	{
-		if (vulkanInstance)
-		{
-			SDL_Vulkan_DestroySurface(vulkanInstance, mVulkanSurface, nullptr);
-			mVulkanSurface = nullptr;
-
-			return true;
-		}
-
-		return false;
+		SDL_Vulkan_DestroySurface(vkInstance, vkSurface, nullptr);
 	}
 } // Turbo

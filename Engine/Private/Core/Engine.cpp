@@ -22,7 +22,7 @@
 #include "Layers/SceneRenderingLayer.h"
 #include "TurboLog.h"
 #include "World/World.h"
-#include "entt/locator/locator.hpp"
+#include "Graphics/ShaderCompiler.h"
 
 namespace Turbo
 {
@@ -74,6 +74,9 @@ namespace Turbo
 
 		mGPU = (GPUDevice*)platformMemory->mPersistentData.Allocate(sizeof(GPUDevice));
 		mGPU->Init(this);
+
+		mShaderCompiler = (ShaderCompiler*)platformMemory->mPersistentData.Allocate(sizeof(ShaderCompiler));
+		mShaderCompiler->Init(this);
 
 	   // TODO(SS): Frame debugger abstraction
 		IFrameDebuggerAPI::Emplace();
@@ -171,17 +174,15 @@ namespace Turbo
 
 			if (mGPU->BeginFrame(this))
 			{
-				FCommandBuffer& cmd = mGPU->GetMainCommandBuffer();
 				mRenderGraph->Reset();
 
 				FGeometryBuffer& geometryBuffer = entt::locator<FGeometryBuffer>::value();
 
-				TURBO_CHECK(mGPU->GetMainViewportSize() != glm::uint2(0))
-				const glm::int2 gbufferResolution
-					= glm::floor(glm::float2(mGPU->GetMainViewportSize()) * CVarResolutionScale.Get());
+				TURBO_CHECK(mGPU->mViewportSize != glm::uint2(0))
+				const glm::int2 gbufferResolution = glm::floor(glm::float2(mGPU->mViewportSize) * CVarResolutionScale.Get());
 				geometryBuffer.Init(mRenderGraph, gbufferResolution);
 
-				const THandle<FTexture> presentHandle = mGPU->GetPresentImage();
+				const THandle<Texture> presentHandle = mGPU->GetPresentImage();
 				FRGResourceHandle presentTexture = mRenderGraph->RegisterExternalTexture(
 					presentHandle, ETextureLayout::Undefined, ETextureLayout::PresentSrc
 				);
@@ -199,7 +200,7 @@ namespace Turbo
 
 				/* Graph builder */
 				mRenderGraph->Compile();
-				mRenderGraph->Execute(mGPU, cmd);
+				mRenderGraph->Execute(mGPU, mGPU->GetMainCommandBuffer());
 
 				/* Present frame */
 				mGPU->PresentFrame();
@@ -242,6 +243,8 @@ namespace Turbo
 
 		mRenderGraph->Shutdown(mGPU);
 		entt::locator<IFrameDebuggerAPI>::value().Shutdown();
+
+		mShaderCompiler->Shutdown(this);
 
 		mGPU->Shutdown(this);
 

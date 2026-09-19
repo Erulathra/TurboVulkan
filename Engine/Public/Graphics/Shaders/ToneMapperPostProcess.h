@@ -3,9 +3,7 @@
 #include "Core/DataStructures/Handle.h"
 #include "Graphics/FrameGraph/RenderGraph.h"
 #include "Graphics/GPUDevice.h"
-#include "Graphics/ResourceBuilders.h"
 #include "Graphics/Resources.h"
-#include "entt/locator/locator.hpp"
 
 namespace Turbo::ToneMapperPostProcess
 {
@@ -27,20 +25,15 @@ namespace Turbo::ToneMapperPostProcess
 		u32 mOutput = kInvalidBinding;
 		glm::uint2 mTextureSize = {};
 
-		FDeviceAddress mUniforms = kNullDeviceAddress;
+		DeviceAddress mUniforms = kNullDeviceAddress;
 	};
 
-	inline THandle<FPipeline> CreatePipeline(THandle<FDescriptorSetLayout> graphBuilderSetLayout, GPUDevice* gpu)
+	inline THandle<Pipeline> CreatePipeline(GPUDevice* gpu)
 	{
-		FPipelineBuilder builder;
-		builder
-		   .AddDescriptorSetLayout(graphBuilderSetLayout)
-			.SetPushConstantType<FPushConstants>()
-			.SetName(FName("ToneMapperPostProcess"));
-
-		builder.mShaderStateBuilder
-			.AddStage("PostProcess/ToneMapperPostProcess", vk::ShaderStageFlagBits::eCompute);
-
-		return gpu->CreatePipeline(builder);
+		return gpu->CreatePipeline({
+			.mShaderStateBuilder = {{FName("PostProcess/ToneMapperPostProcess"), VK_SHADER_STAGE_COMPUTE_BIT}},
+			.mPushConstantSize = sizeof(FPushConstants),
+			.mName = FName("ToneMapperPostProcess"),
+		});
 	}
-}
+} // namespace Turbo::ToneMapperPostProcess

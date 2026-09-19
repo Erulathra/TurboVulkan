@@ -5,22 +5,22 @@
 
 namespace Turbo
 {
-	vk::ImageSubresourceRange FindSubresourceRange(vk::Format format)
+	VkImageSubresourceRange FindSubresourceRange(VkFormat format)
 	{
-		vk::ImageAspectFlags aspectFlags = {};
+		VkImageAspectFlags aspectFlags = {};
 
 		if (TextureFormat::HasDepth(format))
 		{
-			aspectFlags |= vk::ImageAspectFlagBits::eDepth;
+			aspectFlags |= VK_IMAGE_ASPECT_DEPTH_BIT;
 
 			if (TextureFormat::HasStencil(format))
 			{
-				aspectFlags |= vk::ImageAspectFlagBits::eStencil;
+				aspectFlags |= VK_IMAGE_ASPECT_STENCIL_BIT;
 			}
 		}
 		else
 		{
-			aspectFlags |= vk::ImageAspectFlagBits::eColor;
+			aspectFlags |= VK_IMAGE_ASPECT_COLOR_BIT;
 		}
 
 		return VkInit::ImageSubresourceRange(aspectFlags);
@@ -29,7 +29,7 @@ namespace Turbo
 	bool FRGTextureInfo::IsValid() const
 	{
 		return mWidth * mHeight > 1
-			&& mFormat != vk::Format::eUndefined
+			&& mFormat != VK_FORMAT_UNDEFINED
 			&& mName.IsNone() == false;
 	}
 
@@ -39,55 +39,48 @@ namespace Turbo
 			&& mSize > 0;
 	}
 
-	vk::BufferMemoryBarrier2 FRGBufferMemoryBarrier::ToVkBufferBarrier(GPUDevice* gpu, THandle<FBuffer> bufferHandle) const
+	VkBufferMemoryBarrier2 FRGBufferMemoryBarrier::ToVkBufferBarrier(GPUDevice* gpu, THandle<Buffer> bufferHandle) const
 	{
-		vk::BufferMemoryBarrier2 vkBarrier = {};
+		VkBufferMemoryBarrier2 vkBarrier = {
+			.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2,
+			.pNext = nullptr,
+		};
 		vkBarrier.srcStageMask = mSrcStageMask;
 		vkBarrier.srcAccessMask = mSrcAccessMask;
 		vkBarrier.dstStageMask = mDstStageMask;
 		vkBarrier.dstAccessMask = mDstAccessMask;
-		vkBarrier.srcQueueFamilyIndex = vk::QueueFamilyIgnored;
-		vkBarrier.dstQueueFamilyIndex = vk::QueueFamilyIgnored;
+		vkBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		vkBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 
-		const FBuffer* buffer = gpu->AccessBuffer(bufferHandle);
+		const Buffer* buffer = gpu->AccessBuffer(bufferHandle);
 		vkBarrier.buffer = buffer->mVkBuffer;
 		vkBarrier.offset = 0;
-		vkBarrier.size = vk::WholeSize;
+		vkBarrier.size = VK_WHOLE_SIZE;
 
 		return vkBarrier;
 	}
 
-	vk::ImageMemoryBarrier2 FRGTextureMemoryBarrier::ToVkImageBarrier(GPUDevice* gpu, THandle<FTexture> textureHandle) const
+	VkImageMemoryBarrier2 FRGTextureMemoryBarrier::ToVkImageBarrier(GPUDevice* gpu, THandle<Texture> textureHandle) const
 	{
-		vk::ImageMemoryBarrier2 vkBarrier = {};
+		VkImageMemoryBarrier2 vkBarrier = {
+		   .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+			.pNext = nullptr,
+		};
 		vkBarrier.srcStageMask = mSrcStageMask;
 		vkBarrier.srcAccessMask = mSrcAccessMask;
 		vkBarrier.dstStageMask = mDstStageMask;
 		vkBarrier.dstAccessMask = mDstAccessMask;
 		vkBarrier.oldLayout = ToVkImageLayout(mOldLayout);
 		vkBarrier.newLayout = ToVkImageLayout(mNewLayout);
-		vkBarrier.srcQueueFamilyIndex = vk::QueueFamilyIgnored;
-		vkBarrier.dstQueueFamilyIndex = vk::QueueFamilyIgnored;
+		vkBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+		vkBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
 
-		const FTexture* texture = gpu->AccessTexture(textureHandle);
+		const Texture* texture = gpu->AccessTexture(textureHandle);
 		TURBO_CHECK(texture)
 
 		vkBarrier.image = texture->mVkImage;
 		vkBarrier.subresourceRange = FindSubresourceRange(texture->mFormat);
 
 		return vkBarrier;
-	}
-
-	std::string FRGTextureMemoryBarrier::ToString() const
-	{
-		return fmt::format(
-			"({}, {}, {}) -> ({}, {}, {})",
-			magic_enum::enum_name(mOldLayout),
-			vk::to_string(mSrcAccessMask),
-			vk::to_string(mSrcStageMask),
-			magic_enum::enum_name(mNewLayout),
-			vk::to_string(mDstAccessMask),
-			vk::to_string(mDstStageMask)
-		);
 	}
 }

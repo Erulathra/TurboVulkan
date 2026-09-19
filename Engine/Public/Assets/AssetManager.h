@@ -17,8 +17,8 @@ namespace fastgltf
 
 namespace Turbo
 {
-	class FBuffer;
-	class FTexture;
+	class Buffer;
+	class Texture;
 	struct FMesh;
 	class GPUDevice;
 
@@ -43,18 +43,18 @@ namespace Turbo
 		[[nodiscard]] FMesh* AccessMesh(THandle<FMesh> handle) { return mMeshPool.Get(handle); }
 		[[nodiscard]] const FMesh* AccessMesh(THandle<FMesh> handle) const { return mMeshPool.Get(handle); }
 
-		[[nodiscard]] FDeviceAddress GetMeshPointersAddress(THandle<FMesh> handle) const;
-		[[nodiscard]] FDeviceAddress GetBoundsAddress() const;
+		[[nodiscard]] DeviceAddress GetMeshPointersAddress(THandle<FMesh> handle) const;
+		[[nodiscard]] DeviceAddress GetBoundsAddress() const;
 
 		/** Mesh interface end */
 
 		/** Texture interface */
 	public:
-		[[nodiscard]] THandle<FTexture> LoadTexture(FName path, const FTextureLoadingSettings& loadingSettings = {});
-		void UnloadTexture(THandle<FTexture> handle);
+		[[nodiscard]] THandle<Texture> LoadTexture(FName path, const FTextureLoadingSettings& loadingSettings = {});
+		void UnloadTexture(THandle<Texture> handle);
 
 	private:
-		THandle<FTexture> LoadDDS(FName path, const FTextureLoadingSettings& loadingSettings);
+		THandle<Texture> LoadDDS(FName path, const FTextureLoadingSettings& loadingSettings);
 
 		/** Texture interface end */
 
@@ -76,8 +76,8 @@ namespace Turbo
 		GPUDevice* mGPU;
 
 		TGenPool<FMesh, 2048> mMeshPool;
-		THandle<FBuffer> mMeshPointersPool;
-		THandle<FBuffer> mBoundsPool;
+		THandle<Buffer> mMeshPointersPool;
+		THandle<Buffer> mBoundsPool;
 
 		TManualPoolGrowable<FTextureAsset> mTexturePool;
 

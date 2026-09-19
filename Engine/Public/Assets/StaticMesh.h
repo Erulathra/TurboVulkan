@@ -6,10 +6,10 @@
 
 namespace Turbo
 {
-	struct FAccelerationStructure;
-	struct FBuffer;
+	struct AccelerationStructure;
+	struct Buffer;
 	struct FMaterial;
-	struct FBLAS;
+	struct BLAS;
 
 	struct FBounds
 	{
@@ -21,15 +21,15 @@ namespace Turbo
 
 	struct FMesh final
 	{
-		THandle<FBuffer> mIndexBuffer = {};
-		THandle<FBuffer> mPositionBuffer = {};
+		THandle<Buffer> mIndexBuffer = {};
+		THandle<Buffer> mPositionBuffer = {};
 
-		THandle<FBuffer> mNormalBuffer = {};
-		THandle<FBuffer> mTangentBuffer = {};
-		THandle<FBuffer> mUVBuffer = {};
-		THandle<FBuffer> mColorBuffer = {};
+		THandle<Buffer> mNormalBuffer = {};
+		THandle<Buffer> mTangentBuffer = {};
+		THandle<Buffer> mUVBuffer = {};
+		THandle<Buffer> mColorBuffer = {};
 
-		THandle<FBLAS> mBlas = {};
+		THandle<BLAS> mBlas = {};
 
 		FBounds mBounds;
 
@@ -45,11 +45,11 @@ namespace Turbo
 
 	struct FMeshData final
 	{
-		FDeviceAddress mIndexBuffer = kNullDeviceAddress;
-		FDeviceAddress mPositionBuffer = kNullDeviceAddress;
-		FDeviceAddress mNormalBuffer = kNullDeviceAddress;
-		FDeviceAddress mTangentBuffer = kNullDeviceAddress;
-		FDeviceAddress mUVBuffer = kNullDeviceAddress;
+		DeviceAddress mIndexBuffer = kNullDeviceAddress;
+		DeviceAddress mPositionBuffer = kNullDeviceAddress;
+		DeviceAddress mNormalBuffer = kNullDeviceAddress;
+		DeviceAddress mTangentBuffer = kNullDeviceAddress;
+		DeviceAddress mUVBuffer = kNullDeviceAddress;
 
 		u32 mVertexCount = 0;
 		u32 mIndex = 0;

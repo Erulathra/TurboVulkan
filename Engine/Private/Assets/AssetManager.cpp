@@ -30,11 +30,11 @@ namespace
 
 namespace Turbo
 {
-	constexpr std::string_view kPositionName = "POSITION";
-	constexpr std::string_view kNormalName = "NORMAL";
-	constexpr std::string_view kTangentName = "TANGENT";
-	constexpr std::string_view kUVName = "TEXCOORD_0";
-	constexpr std::string_view kColorName = "COLOR_0";
+	constexpr const char* kPositionName = "POSITION";
+	constexpr const char* kNormalName   = "NORMAL";
+	constexpr const char* kTangentName  = "TANGENT";
+	constexpr const char* kUVName       = "TEXCOORD_0";
+	constexpr const char* kColorName    = "COLOR_0";
 
 	FBounds FindBounds(const fastgltf::Asset& meshAsset, const FMeshLoadSettings& meshLoadSettings)
 	{
@@ -76,10 +76,10 @@ namespace Turbo
 	   GPUDevice* gpu,
 		const fastgltf::Asset& meshAsset,
 		const FMeshLoadSettings& meshLoadSettings,
-		THandle<FBuffer>& outBuffer,
-		FDeviceAddress& outDeviceAddress,
+		THandle<Buffer>& outBuffer,
+		DeviceAddress& outDeviceAddress,
 		std::string_view attributeName,
-		EBufferFlags additionalBufferFlags,
+		EBufferFlags::Type additionalBufferFlags,
 		ProcessFunction processFunction
 		)
 	{
@@ -100,16 +100,14 @@ namespace Turbo
 					componentData.push_back(std::invoke(processFunction, vertex));
 				});
 
-			FBufferBuilder bufferBuilder = {};
-			bufferBuilder.Init(
-				EBufferFlags::StorageBuffer | additionalBufferFlags,
-				componentData.size() * sizeof(ComponentType)
-			);
-			bufferBuilder.SetData(componentData.data());
-			bufferBuilder.SetName(FName(fmt::format("{}_{}", gltfMesh.name, attributeName)));
+			outBuffer = gpu->CreateBuffer({
+				.mBufferFlags = EBufferFlags::StorageBuffer | additionalBufferFlags,
+				.mSize = componentData.size() * sizeof(ComponentType),
+				.mInitialData = componentData.data(),
+				.mName = FName(fmt::format("{}_{}", gltfMesh.name, attributeName)),
+			});
 
-			outBuffer = gpu->CreateBuffer(bufferBuilder);
-			FBuffer* outBufferData = gpu->AccessBuffer(outBuffer);
+			Buffer* outBufferData = gpu->AccessBuffer(outBuffer);
 			outDeviceAddress = outBufferData->mDeviceAddress;
 		}
 	}
@@ -118,16 +116,17 @@ namespace Turbo
 	{
 	   mGPU = gpu;
 
-		FBufferBuilder bufferBuilder = {};
-		bufferBuilder
-			.Init(EBufferFlags::StorageBuffer, sizeof(FMeshData) * kMaxMeshes)
-			.SetName(FName("MeshPointers"));
-		mMeshPointersPool = gpu->CreateBuffer(bufferBuilder);
+		mMeshPointersPool = gpu->CreateBuffer({
+			.mBufferFlags = EBufferFlags::StorageBuffer,
+			.mSize = kMaxMeshes * sizeof(FMeshData),
+			.mName = FName("MeshPointers"),
+		});
 
-		bufferBuilder
-			.Init(EBufferFlags::StorageBuffer, sizeof(FBounds) * kMaxMeshes)
-			.SetName(FName("MeshBounds"));
-		mBoundsPool = gpu->CreateBuffer(bufferBuilder);
+		mBoundsPool = gpu->CreateBuffer({
+			.mBufferFlags = EBufferFlags::StorageBuffer,
+			.mSize = kMaxMeshes * sizeof(FBounds),
+			.mName = FName("MeshBounds"),
+		});
 
 		EngineResources::LoadPlaceholders();
 	}
@@ -216,16 +215,12 @@ namespace Turbo
 				indices.push_back(index);
 			});
 
-			FBufferBuilder bufferBuilder = {};
-			bufferBuilder.Init(
-				EBufferFlags::IndexBuffer | EBufferFlags::AccelerationStructureInput,
-				indices.size() * sizeof(u32)
-			);
-			bufferBuilder.SetData(indices.data());
-			bufferBuilder.SetName(FName(fmt::format("{}_INDICES", loadedAsset.meshes.front().name)));
-
-			mesh->mIndexBuffer = mGPU->CreateBuffer(bufferBuilder);
-			FBuffer* indicesBuffer = mGPU->AccessBuffer(mesh->mIndexBuffer);
+			mesh->mIndexBuffer = mGPU->CreateBuffer({
+				.mBufferFlags = EBufferFlags::IndexBuffer | EBufferFlags::AccelerationStructureInput,
+				.mSize = indices.size() * sizeof(u32),
+				.mName = FName(fmt::format("{}_INDICES", loadedAsset.meshes.front().name)),
+			});
+			Buffer* indicesBuffer = mGPU->AccessBuffer(mesh->mIndexBuffer);
 			TURBO_CHECK(indicesBuffer);
 
 			meshData.mIndexBuffer = indicesBuffer->mDeviceAddress;
@@ -261,14 +256,14 @@ namespace Turbo
 
 		const FBounds boundingBox = FindBounds(loadedAsset, meshLoadSettings);
 
-		mGPU->ImmediateSubmit(FOnImmediateSubmit::CreateLambda([&](FCommandBuffer& cmd)
+		mGPU->ImmediateSubmit(FOnImmediateSubmit::CreateLambda([&](CommandBuffer& cmd)
 		{
-			const FBufferBuilder stagingBufferBuilder = FBufferBuilder::CreateStagingBuffer(
+			const BufferBuilder stagingBufferBuilder = BufferBuilder::CreateStagingBuffer(
 				nullptr,
 				sizeof(FMeshData) + sizeof(FBounds)
 			);
-			const THandle<FBuffer> stagingBufferHandle = mGPU->CreateBuffer(stagingBufferBuilder);
-			const FBuffer* stagingBuffer = mGPU->AccessBuffer(stagingBufferHandle);
+			const THandle<Buffer> stagingBufferHandle = mGPU->CreateBuffer(stagingBufferBuilder);
+			const Buffer* stagingBuffer = mGPU->AccessBuffer(stagingBufferHandle);
 
 			std::memcpy(stagingBuffer->mMappedAddress, &meshData, sizeof(FMeshData));
 			std::memcpy(stagingBuffer->mMappedAddress + sizeof(FMeshData), &boundingBox, sizeof(FBounds));
@@ -295,7 +290,7 @@ namespace Turbo
 
 #if RAY_TRACING_ENABLED
 		TURBO_LOG(LogMeshLoading, Info, "Building BLAS", gltfMesh.name);
-		const FBLASBuilder builder = {
+		const BLASBuilder builder = {
 			.mVertexBuffer = mesh->mPositionBuffer,
 			.mIndexBuffer = mesh->mIndexBuffer,
 			.mNumVertices = mesh->mVertexCount,
@@ -313,22 +308,22 @@ namespace Turbo
 		return meshHandle;
 	}
 
-	FDeviceAddress FAssetManager::GetMeshPointersAddress(THandle<FMesh> handle) const
+	DeviceAddress FAssetManager::GetMeshPointersAddress(THandle<FMesh> handle) const
 	{
 		TURBO_CHECK(handle);
 
-		const FBuffer* pointersPoolBuffer = mGPU->AccessBuffer(mMeshPointersPool);
+		const Buffer* pointersPoolBuffer = mGPU->AccessBuffer(mMeshPointersPool);
 		TURBO_CHECK(pointersPoolBuffer);
 
-		const FDeviceAddress memoryOffset = sizeof(FMeshData) * handle.GetIndex();
+		const DeviceAddress memoryOffset = sizeof(FMeshData) * handle.GetIndex();
 		TURBO_CHECK(memoryOffset < pointersPoolBuffer->mDeviceSize);
 
 		return pointersPoolBuffer->mDeviceAddress + memoryOffset;
 	}
 
-	FDeviceAddress FAssetManager::GetBoundsAddress() const
+	DeviceAddress FAssetManager::GetBoundsAddress() const
 	{
-		const FBuffer* boundsPool = mGPU->AccessBuffer(mBoundsPool);
+		const Buffer* boundsPool = mGPU->AccessBuffer(mBoundsPool);
 		TURBO_CHECK(boundsPool);
 
 		return boundsPool->mDeviceAddress;
@@ -351,7 +346,7 @@ namespace Turbo
 			mesh->mColorBuffer,
 		};
 
-		for (const THandle<FBuffer>& bufferHandle : buffersToDestroy)
+		for (const THandle<Buffer>& bufferHandle : buffersToDestroy)
 		{
 			if (bufferHandle.IsValid())
 			{
@@ -367,13 +362,13 @@ namespace Turbo
 		mMeshPool.Release(meshHandle);
 	}
 
-	THandle<FTexture> FAssetManager::LoadTexture(FName path, const FTextureLoadingSettings& loadingSettings)
+	THandle<Texture> FAssetManager::LoadTexture(FName path, const FTextureLoadingSettings& loadingSettings)
 	{
-		THandle<FTexture> result = {};
+		THandle<Texture> result = {};
 		FAssetHash assetHash = 0;
 		CoreUtils::HashCombine(assetHash, path, loadingSettings.mbSRGB);
 
-		if (THandle<FTexture> cachedAsset = FindCachedAsset<FTexture>(assetHash))
+		if (THandle<Texture> cachedAsset = FindCachedAsset<Texture>(assetHash))
 		{
 			return cachedAsset;
 		}
@@ -400,11 +395,11 @@ namespace Turbo
 		return result.IsValid() ? result : EngineResources::GetPlaceholderTexture();
 	}
 
-	void FAssetManager::UnloadTexture(THandle<FTexture> handle)
+	void FAssetManager::UnloadTexture(THandle<Texture> handle)
 	{
 		TURBO_CHECK(handle)
 
-		const FTexture* texture = mGPU->AccessTexture(handle);
+		const Texture* texture = mGPU->AccessTexture(handle);
 
 		if (texture == nullptr)
 		{
@@ -415,11 +410,11 @@ namespace Turbo
 		mGPU->DestroyTexture(handle);
 	}
 
-	THandle<FTexture> FAssetManager::LoadDDS(FName path, const FTextureLoadingSettings& loadingSettings)
+	THandle<Texture> FAssetManager::LoadDDS(FName path, const FTextureLoadingSettings& loadingSettings)
 	{
 		TRACE_ZONE_SCOPED()
 
-		THandle<FTexture> result = {};
+		THandle<Texture> result = {};
 		TURBO_LOG(LogTextureLoading, Info, "Loading {} loader.", path.ToString());
 
 		std::vector<ByteType> meshBytes;
@@ -437,29 +432,25 @@ namespace Turbo
 			return result;
 		}
 
-		vk::Format imageFormat = static_cast<vk::Format>(dds::getVulkanFormat(image.format, image.supportsAlpha));
+		VkFormat imageFormat = static_cast<VkFormat>(dds::getVulkanFormat(image.format, image.supportsAlpha));
 
 		if (loadingSettings.mbSRGB)
 		{
 			switch (imageFormat)
 			{
-			case vk::Format::eBc1RgbUnormBlock:
-				imageFormat = vk::Format::eBc1RgbSrgbBlock;
+			case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
+				imageFormat = VK_FORMAT_BC1_RGB_SRGB_BLOCK;
 				break;
-			case vk::Format::eBc1RgbaUnormBlock:
-				imageFormat = vk::Format::eBc1RgbaSrgbBlock;
-				break;
-
-			case vk::Format::eBc2UnormBlock:
-				imageFormat = vk::Format::eBc2SrgbBlock;
+			case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
+   			imageFormat = VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
 				break;
 
-			case vk::Format::eBc3UnormBlock:
-				imageFormat = vk::Format::eBc3SrgbBlock;
+			case VK_FORMAT_BC2_UNORM_BLOCK:
+				imageFormat = VK_FORMAT_BC2_SRGB_BLOCK;
 				break;
 
-			case vk::Format::eBc7UnormBlock:
-				imageFormat = vk::Format::eBc7SrgbBlock;
+			case VK_FORMAT_BC3_UNORM_BLOCK:
+				imageFormat = VK_FORMAT_BC3_SRGB_BLOCK;
 				break;
 
 			default:
@@ -483,19 +474,18 @@ namespace Turbo
 
 		case dds::Unknown:
 		case dds::Buffer:
-		default:
-			TURBO_LOG(LogTextureLoading, Error, "Invalid texture type for {}", path.ToString());
-			return result;
+		InvalidDefaultCase;
 		}
 
-		FTextureBuilder textureBuilder = {};
-		textureBuilder
-			.Init(imageFormat, textureType)
-			.SetSize(glm::ivec3(image.width, image.height, image.depth))
-			.SetNumMips(image.numMips)
-			.SetName(path);
-
-		result = mGPU->CreateTexture(textureBuilder);
+		result = mGPU->CreateTexture({
+		   .mWidth = SafeTrunc<u16>(image.width),
+			.mHeight = SafeTrunc<u16>(image.height),
+			.mDepth = SafeTrunc<u16>(image.depth),
+			.mNumMips = SafeTrunc<u8>(image.numMips),
+			.mFlags = ETextureFlags::SampledImage,
+			.mFormat = imageFormat,
+			.mType = textureType,
+		});
 
 		// Calculate all mips size
 		u32 numDataBytes = 0;
@@ -505,9 +495,9 @@ namespace Turbo
 		}
 
 		// Create staging buffer
-		const FBufferBuilder stagingBufferBuilder = FBufferBuilder::CreateStagingBuffer(numDataBytes);
+		const BufferBuilder stagingBufferBuilder = BufferBuilder::CreateStagingBuffer(numDataBytes);
 
-		const THandle<FBuffer> stagingBuffer = mGPU->CreateBuffer(stagingBufferBuilder);
+		const THandle<Buffer> stagingBuffer = mGPU->CreateBuffer(stagingBufferBuilder);
 		void* stagingMappedAddress = mGPU->AccessBuffer(stagingBuffer)->mMappedAddress;
 
 		// Copy data to buffer;
@@ -522,9 +512,9 @@ namespace Turbo
 
 		// copy buffer to image
 		mGPU->ImmediateSubmit(FOnImmediateSubmit::CreateLambda(
-				[&](FCommandBuffer& cmd)
+				[&](CommandBuffer& cmd)
 				{
-					cmd.TransitionImage(result, vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal);
+					cmd.TransitionTexture(result, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
 					u32 bufferOffset = 0;
 					for (u32 mipIndex = 0; mipIndex < image.numMips; ++mipIndex)
@@ -535,7 +525,7 @@ namespace Turbo
 						bufferOffset += numMipBytes;
 					}
 
-					cmd.TransitionImage(result, vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal);
+					cmd.TransitionTexture(result, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
 				})
 		);
 

@@ -31,7 +31,6 @@ namespace Turbo
 	{
 	   // TODO(SS): Move SDL implementation details to source file
 		SDL_Window* mSDLWindow = nullptr;
-		VkSurfaceKHR mVulkanSurface = nullptr;
 
 		FOnSDLKeyboardEvent OnSDLKeyboardEvent;
 		FOnSDLMouseButtonEvent OnSDLMouseButtonEvent;
@@ -77,11 +76,10 @@ namespace Turbo
 		void BindMouseWheelEvent(const FOnSDLMouseWheelEvent& NewDelegate) { OnSDLMouseWheelEvent = NewDelegate; }
 		void RemoveMouseWheelEvent() { OnSDLMouseWheelEvent = FOnSDLMouseWheelEvent(); }
 
-		[[nodiscard]] std::vector<const char*> GetVulkanRequiredExtensions();
+		char const* const* GetVulkanRequiredExtensions(u32& OutExtensionsCount);
 
-		bool CreateVulkanSurface(VkInstance vulkanInstance);
-		[[nodiscard]] VkSurfaceKHR GetVulkanSurface();
-		bool DestroyVulkanSurface(VkInstance vulkanInstance);
+		bool CreateVulkanSurface(VkInstance vkInstance, VkSurfaceKHR& OutVkSurface);
+		void DestroyVulkanSurface(VkInstance vkInstance, VkSurfaceKHR vkSurface);
 
 		/** Internal methods */
 		static void LogError();

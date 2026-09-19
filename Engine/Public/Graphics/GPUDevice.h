@@ -1,19 +1,17 @@
 #pragma once
 
 #include "CommandBuffer.h"
-#include "Core/Allocators/ArenaAllocator.h"
+#include "CommonTypeDefs.h"
 #include "Core/DataStructures/Handle.h"
 #include "Graphics/GraphicsCore.h"
 #include "Layers/Event.h"
 #include "Resources.h"
 #include "VkBootstrap.h"
 
-#include "DestoryQueue.h"
 #include "ResourceBuilders.h"
-#include "VulkanHelpers.h"
 #include "Core/DataStructures/GenPool.h"
 #include "Graphics/Resources.h"
-#include <vector>
+
 
 DECLARE_LOG_CATEGORY(LogGPUDevice, Info, Display)
 
@@ -22,376 +20,228 @@ namespace Turbo
 	class Window;
 	class Engine;
 
-	DECLARE_DELEGATE(FOnImmediateSubmit, FCommandBuffer&);
+	DECLARE_DELEGATE(FOnImmediateSubmit, CommandBuffer&);
+	DECLARE_MULTICAST_DELEGATE(OnDestroyEvent);
 
-	constexpr size_t kBufferPoolSize = 16384;
-	constexpr size_t kTexturePoolSize = 1024;
-	constexpr size_t kSamplerPoolSize = 128;
-	constexpr size_t kPipelinePoolSize = 256;
-	constexpr size_t kBLASPoolSize = 1024;
-	constexpr size_t kTLASPoolSize = 16;
-
-	constexpr u32 kInvalidBinding = std::numeric_limits<u32>::max();
-
-	struct FBufferedFrameData final
+	struct DestroyQueue
 	{
-		vk::Fence mCommandBufferExecutedFence = nullptr;
-		vk::Semaphore mImageAcquiredSemaphore = nullptr;
-		vk::CommandPool mVkCommandPool;
+	   TStaticStack<THandle<Buffer>, kTexturePoolSize> mBuffersToDestroy;
+	   TStaticStack<THandle<Texture>, kTexturePoolSize> mTexturesToDestroy;
+	   TStaticStack<THandle<Sampler>, kSamplerPoolSize> mSamplersToDestroy;
+	   TStaticStack<THandle<PipelineBuilder>, kPipelinePoolSize> mPipelinesToDestroy;
+	   TStaticStack<THandle<BLAS>, kBLASPoolSize> mBLASesToDestroy;
+	   TStaticStack<THandle<TLAS>, kBLASPoolSize> mTLASesToDestroy;
 
-		TUniquePtr<FCommandBuffer> mMainCommandBuffer;
-
-		FDestroyQueue mDestroyQueue;
+		OnDestroyEvent delegate;
 	};
 
-	class GPUDevice final
+	struct BufferedFrameData
 	{
+		VkFence mCommandBufferExecutedFence = nullptr;
+		VkSemaphore mImageAcquiredSemaphore = nullptr;
+		VkCommandPool mVkCommandPool;
+
+		TUniquePtr<CommandBuffer> mMainCommandBuffer;
+
+		DestroyQueue mDestroyQueue;
+	};
+
+	struct GPUDevice
+	{
+   	DELETE_COPY(GPUDevice);
+
+      /* Resource pools */
+		TGenPool<Buffer, kBufferPoolSize> mBufferPool;
+		TGenPool<Texture, kTexturePoolSize> mTexturePool;
+		TGenPool<Sampler, kSamplerPoolSize> mSamplerPool;
+		TGenPool<Pipeline, kPipelinePoolSize> mPipelinePool;
+		TGenPool<ShaderState, kSamplerPoolSize> mShaderStatePool;
+		TGenPool<DescriptorSetLayout, 128> mDescriptorSetLayoutPool;
+		TGenPool<BLAS, kBLASPoolSize> mBLASPool;
+		TGenPool<TLAS, kTLASPoolSize> mTLASPool;
+
+		/* Bindless resources */
+		struct
+		{
+   		THandle<DescriptorSetLayout> mLayout;
+   		VkDescriptorPool mVkPool;
+   		VkDescriptorSet mVkSet;
+   		TStaticStack<BindlessResourceUpdateRequest, kTexturePoolSize> mResourcesToUpdate;
+		} mBindlessResources;
+
+		/* Render graph resources */
+		struct
+		{
+   		THandle<DescriptorSetLayout> mSetLayout = {};
+         VkDescriptorPool mVkPool = {};
+         VkDescriptorSet mSets[kMaxFramesInFlight] = {};
+		} mRenderGraphResources;
+
+		/* Vulkan handles */
+		VkInstance mVkInstance = nullptr;
+		VkPhysicalDevice mVkPhysicalDevice = nullptr;
+		VkDevice mVkDevice = nullptr;
+		VkQueue mVkGraphicsQueue = nullptr;
+		u32 mVkGraphicsQueueFamilyIndex = std::numeric_limits<u32>::max();
+		VkDescriptorPool mVkDescriptorPool = nullptr;
+
+		VmaAllocator mVmaAllocator = nullptr;
+
+		/** Swapchain */
+		VkSwapchainKHR mVkSwapchain = nullptr;
+		VkSurfaceKHR mVkWindowSurface = nullptr;
+		VkSurfaceFormatKHR mVkSurfaceFormat = {};
+		VkPresentModeKHR mPresentMode = {};
+
+		THandle<Texture> mSwapChainImages[kMaxFramesInFlight];
+		VkSemaphore mSubmitSemaphores[kMaxFramesInFlight];
+		glm::uint2 mFramebufferSize = glm::uint2(0);
+		glm::uint2 mViewportSize = glm::uint2(0);
+		u32 mNumSwapChainImages = 0;
+
+		bool mbRequestedSwapchainResize = false;
+
+		/** Frame handing */
+		BufferedFrameData mFrameData[kMaxFramesInFlight];
+		u32 mFrameInFlight = 0;
+		u32 mNumRenderedFrames = 0;
+
+		/** TODO: move me to better category */
+		bool mbVSync = false;
+
+		/** Immediate commands */
+		VkFence mImmediateCommandsFence;
+		VkCommandPool mImmediateCommandsPool;
+		CommandBuffer mImmediateCommandsBuffer;
+
+		/** Profiling */
+		FTraceGPUCtx mTraceGpuCtx = nullptr;
+
+		/** PhysicalDevice info */
+		VkPhysicalDeviceProperties2 mVkPhysicalDeviceProperties = {};
+		VkPhysicalDeviceRayTracingPipelinePropertiesKHR mVkRayTracingProperties = {};
+		VkPhysicalDeviceAccelerationStructurePropertiesKHR mVkAccelerationStructureProperties = {};
+
+		/** Other */
+      Arena mPerFrameArena;
+		VkDebugUtilsMessengerEXT mVkDebugUtilsMessenger;
+
+		// TODO(SS): DELETE THIS
+		GPUDevice() = default;
+
 		/** Engine service interface */
-	public:
+
 		void Init(Engine* engine);
 		void Shutdown(Engine* engine);
-
 		void HandleEvent(FEventBase& event);
 
-		/** Engine service interface end */
-
 		/** Rendering interface */
-	public:
 		bool BeginFrame(Engine* engine);
 		bool PresentFrame();
 
-		[[nodiscard]] const FBufferedFrameData& GetFrameData(u32 index) const { return mFrameDatas[index]; }
-		[[nodiscard]] vk::CommandPool GetCommandPool() const;
-		[[nodiscard]] FCommandBuffer& GetMainCommandBuffer() const;
+		CommandBuffer& GetMainCommandBuffer() const;
+		THandle<Texture> GetPresentImage() const;
 
-		[[nodiscard]] THandle<FDescriptorSet> GetBindlessResourcesSet() const { return mBindlessResourcesSet; }
-		[[nodiscard]] THandle<FTexture> GetPresentImage() const { return mSwapChainTextures[mCurrentSwapchainImageIndex]; }
-
-		void WaitIdle() const;
-
-		void ImmediateSubmit(const FOnImmediateSubmit& immediateSubmitDelegate);
-		void SubmitMainCommandBufferAndWaitIdle();
-
-		[[nodiscard]] glm::uint2 GetMainViewportSize() const { return mViewportSize; }
-		void SetMainViewportSize(glm::uint2 newSize)
+		/* Immediate submit */
+		template<typename Function>
+		void ImmediateSubmit(Function function)
 		{
-			TURBO_CHECK(newSize.x > 0 && newSize.y > 0)
-			mViewportSize = newSize;
+		   ImmediateSubmitBegin();
+			Invoke(function, &mImmediateCommandsBuffer);
+			ImmediateSubmitEnd();
 		}
+		void ImmediateSubmitBegin();
+		void ImmediateSubmitEnd();
 
-		[[nodiscard]] glm::uint2 GetFrameBufferSize() const { return mFramebufferSize; }
-		[[nodiscard]] u32 GetFrameInFlightId() const { return mBufferedFrameId; }
-		[[nodiscard]] u32 GetNumRenderedFrames() const { return mRenderedFrames; }
-		[[nodiscard]] u32 GetNumBufferedFrames() const { return kMaxFramesInFlight; }
+		void SubmitMainCommandBufferAndWaitIdle();
+		void WaitIdle() const;
 
 		void RequestSwapChainResize() { mbRequestedSwapchainResize = true; }
 
 		void RecreatePipelines();
-		void RecompileShaders();
-
-		/** Rendering interface end */
 
 		/** Resource accessors */
-	public:
-		[[nodiscard]] FBuffer* AccessBuffer(THandle<FBuffer> handle) { return mBufferPool.Get(handle); }
-		[[nodiscard]] FTexture* AccessTexture(THandle<FTexture> handle) { return mTexturePool.Get(handle); }
-		[[nodiscard]] FSampler* AccessSampler(THandle<FSampler> handle) { return mSamplerPool.Get(handle); }
-		[[nodiscard]] FPipeline* AccessPipeline(THandle<FPipeline> handle) { return mPipelinePool.Get(handle); }
-		[[nodiscard]] FDescriptorPool* AccessDescriptorPool(THandle<FDescriptorPool> handle) { return mDescriptorPoolPool.Get(handle); }
-		[[nodiscard]] FDescriptorSetLayout* AccessDescriptorSetLayout(THandle<FDescriptorSetLayout> handle) { return mDescriptorSetLayoutPool.Get(handle); }
-		[[nodiscard]] FDescriptorSet* AccessDescriptorSet(THandle<FDescriptorSet> handle) { return mDescriptorSetPool.Get(handle); }
-		[[nodiscard]] FShaderState* AccessShaderState(THandle<FShaderState> handle) { return mShaderStatePool.Get(handle); }
-		[[nodiscard]] FBLAS* AccessBLAS(THandle<FBLAS> handle) { return mBLASPool.Get(handle); }
-		[[nodiscard]] FTLAS* AccessTLAS(THandle<FTLAS> handle) { return mTLASPool.Get(handle); }
-
-		[[nodiscard]] const FBuffer* AccessBuffer(THandle<FBuffer> handle) const { return mBufferPool.Get(handle); }
-		[[nodiscard]] const FTexture* AccessTexture(THandle<FTexture> handle) const { return mTexturePool.Get(handle); }
-		[[nodiscard]] const FSampler* AccessSampler(THandle<FSampler> handle) const { return mSamplerPool.Get(handle); }
-		[[nodiscard]] const FPipeline* AccessPipeline(THandle<FPipeline> handle) const { return mPipelinePool.Get(handle); }
-		[[nodiscard]] const FDescriptorPool* AccessDescriptorPool(THandle<FDescriptorPool> handle) const { return mDescriptorPoolPool.Get(handle); }
-		[[nodiscard]] const FDescriptorSetLayout* AccessDescriptorSetLayout(THandle<FDescriptorSetLayout> handle) const { return mDescriptorSetLayoutPool.Get(handle); }
-		[[nodiscard]] const FDescriptorSet* AccessDescriptorSet(THandle<FDescriptorSet> handle) const { return mDescriptorSetPool.Get(handle); }
-		[[nodiscard]] const FShaderState* AccessShaderState(THandle<FShaderState> handle) const { return mShaderStatePool.Get(handle); }
-		[[nodiscard]] const FBLAS* AccessBLAS(THandle<FBLAS> handle) const { return mBLASPool.Get(handle); }
-		[[nodiscard]] const FTLAS* AccessTLAS(THandle<FTLAS> handle) const { return mTLASPool.Get(handle); }
-
-		/** Resource accessors end */
+		[[nodiscard]] Buffer* AccessBuffer(THandle<Buffer> handle) { return mBufferPool.Get(handle); }
+		[[nodiscard]] Texture* AccessTexture(THandle<Texture> handle) { return mTexturePool.Get(handle); }
+		[[nodiscard]] Sampler* AccessSampler(THandle<Sampler> handle) { return mSamplerPool.Get(handle); }
+		[[nodiscard]] Pipeline* AccessPipeline(THandle<Pipeline> handle) { return mPipelinePool.Get(handle); }
+		[[nodiscard]] ShaderState* AccessShaderState(THandle<ShaderState> handle) { return mShaderStatePool.Get(handle); }
+		[[nodiscard]] DescriptorSetLayout* AccessDescriptorSetLayout(THandle<DescriptorSetLayout> handle) { return mDescriptorSetLayoutPool.Get(handle); }
+		[[nodiscard]] BLAS* AccessBLAS(THandle<BLAS> handle) { return mBLASPool.Get(handle); }
+		[[nodiscard]] TLAS* AccessTLAS(THandle<TLAS> handle) { return mTLASPool.Get(handle); }
 
 		/** Resource creation */
-	public:
-		THandle<FBuffer> CreateBuffer(const FBufferBuilder& builder);
-		THandle<FTexture> CreateTexture(const FTextureBuilder& builder);
-		THandle<FSampler> CreateSampler(const FSamplerBuilder& builder);
-		THandle<FPipeline> CreatePipeline(const FPipelineBuilder& builder);
-		THandle<FDescriptorPool> CreateDescriptorPool(const FDescriptorPoolBuilder& builder);
-		THandle<FDescriptorSetLayout> CreateDescriptorSetLayout(const FDescriptorSetLayoutBuilder& builder);
-		THandle<FDescriptorSet> CreateDescriptorSet(const FDescriptorSetBuilder& builder);
-		THandle<FShaderState> CreateShaderState(const FShaderStateBuilder& builder);
-		THandle<FBLAS> CreateBLAS(const FBLASBuilder& builder);
-		THandle<FTLAS> CreateTLAS(const FTLASBuilder& builder);
+		THandle<Buffer> CreateBuffer(const BufferBuilder& builder);
+		THandle<Texture> CreateTexture(const TextureBuilder& builder);
+		THandle<Sampler> CreateSampler(const SamplerBuilder& builder);
+		THandle<Pipeline> CreatePipeline(const PipelineBuilder& builder, THandle<Pipeline> handle = {});
+		THandle<ShaderState> CreateShaderState(const ShaderStateBuilder& builder);
+		THandle<DescriptorSetLayout> CreateDescriptorSetLayout(const DescriptorSetLayoutBuilder& builder);
+		THandle<BLAS> CreateBLAS(const BLASBuilder& builder);
+		THandle<TLAS> CreateTLAS(const TLASBuilder& builder);
 
-		vk::CommandPool CreateCommandPool(u32 queueFamilyIndex, vk::CommandPoolCreateFlags createFlags = {});
-		TUniquePtr<FCommandBuffer> CreateCommandBuffer(const FCommandBufferBuilder& builder);
-
-		/** Resource creation end */
+		void CreateCommandBuffer(VkCommandPool mVkCommandPool, FName mName, CommandBuffer* OutCommandBuffer);
 
 		/** Other resource related methods */
-	public:
-   	[[nodiscard]] FAccelerationStructureSizeInfo CalculateTLASSize(const FTLASBuilder& builder) const;
-		void ResetDescriptorPool(THandle<FDescriptorPool> descriptorPoolHandle);
+   	[[nodiscard]] AccelerationStructureSizeInfo CalculateTLASSize(const TLASBuilder& builder) const;
 		/** Other resource related methods end */
 
 		/** Resource destroy */
-	public:
-		void DestroyBuffer(THandle<FBuffer> handle);
-		void DestroyTexture(THandle<FTexture> handle);
-		void DestroySampler(THandle<FSampler> handle);
-		void DestroyPipeline(THandle<FPipeline> handle);
-		void DestroyDescriptorPool(THandle<FDescriptorPool> handle);
-		void DestroyDescriptorSetLayout(THandle<FDescriptorSetLayout> handle);
-		void DestroyShaderState(THandle<FShaderState> handle);
+		void DestroyBuffer(THandle<Buffer> handle);
+		void DestroyTexture(THandle<Texture> handle);
+		void DestroySampler(THandle<Sampler> handle);
+		void DestroyPipeline(THandle<Pipeline> handle);
+		void DestroyShaderState(THandle<ShaderState> handle);
+		void DestroyDescriptorSetLayout(THandle<DescriptorSetLayout> handle);
+		void DestroyBLAS(THandle<BLAS> handle);
+		void DestroyTLAS(THandle<TLAS> handle);
+		void DestroyAccelerationStructure(FHandle handle);
 
-		void DestroyBLAS(THandle<FBLAS> handle);
-		void DestroyTLAS(THandle<FTLAS> handle);
-		void DestroyAccelerationStructure(FHandle handle, FAccelerationStructure* accelerationStructure);
-
-		void AddOnDestroyCallback(FOnDestroy::Delegate&& delegate);
+		void AddOnDestroyCallback(OnDestroyEvent::Delegate&& delegate);
 		/** Resource destroy end */
 
 		/** Destroy immediate */
-	public:
-		void DestroyBufferImmediate(const FBufferDestroyer& destroyer);
-		void DestroyTextureImmediate(const FTextureDestroyer& destroyer);
-		void DestroySamplerImmediate(const FSamplerDestroyer& destroyer);
-		void DestroyPipelineImmediate(const FPipelineDestroyer& destroyer);
-		void DestroyDescriptorPoolImmediate(const FDescriptorPoolDestroyer& destroyer);
-		void DestroyDescriptorSetLayoutImmediate(const FDescriptorSetLayoutDestroyer& destroyer);
-		void DestroyShaderStateImmediate(const FShaderStateDestroyer& destroyer);
-		void DestroyAccelerationStructureImmediate(const FAccelerationStructureDestroyer& destroyer);
-
-		/** Destroy immediate end */
+		void DestroyBufferImmediate(THandle<Buffer> handle);
+		void DestroyTextureImmediate(THandle<Texture> handle);
+		void DestroySamplerImmediate(THandle<Sampler> handle);
+		void DestroyPipelineImmediate(THandle<Pipeline> handle);
+		void DestroyShaderStateImmediate(THandle<ShaderState> handle);
+		void DestroyBLASImmediate(THandle<BLAS> handle);
+		void DestroyTLASImmediate(THandle<TLAS> handle);
+		void DestroyAccelerationStructureImmediate(FHandle handle);
 
 		/** Resource helpers */
-	public:
-		void UploadTextureUsingStagingBuffer(THandle<FTexture> handle, std::span<const u8> data);
-
-		/** Resource helpers end */
+		void UploadTextureUsingStagingBuffer(THandle<Texture> handle, std::span<const u8> data);
+		void SetResourceName(VkObjectType ObjectType, u64 Handle, const char* Name);
 
 		/** Vulkan Getters */
-	public:
-		[[nodiscard]] vk::Instance GetVkInstance() const { return mVkInstance; }
-		[[nodiscard]] vk::PhysicalDevice GetVkPhysicalDevice() const { return mVkPhysicalDevice; }
-		[[nodiscard]] vk::Device GetVkDevice() const { return mVkDevice; }
-		[[nodiscard]] vk::Queue GetVkQueue() const { return mVkGraphicsQueue; }
-
-		[[nodiscard]] u32 GetGraphicsQueueFamily() const { return mVkGraphicsQueueFamilyIndex; }
-		[[nodiscard]] u32 GetComputeQueueFamily() const { return mVkComputeQueueFamilyIndex; }
-		[[nodiscard]] u32 GetTransferQueueFamily() const { return mVkTransferQueueFamilyIndex; }
-
-		/** Vulkan Getters end */
-
-#if WITH_PROFILER
-		/** Profiling */
-		[[nodiscard]] FTraceGPUCtx GetTraceGpuCtx() const { return mTraceGpuCtx; }
-#endif
 
 		/** Initialization methods */
-	private:
-		vkb::Instance CreateVkInstance(const std::vector<ConstString>& requiredExtensions);
-		vkb::PhysicalDevice SelectPhysicalDevice(const vkb::Instance& builtInstance);
-		vkb::Device CreateDevice(const vkb::PhysicalDevice& physicalDevice);
 		vkb::Swapchain CreateSwapchain(glm::uint2 framebufferSize);
-		void CreateVulkanMemoryAllocator();
 		void CreateFrameDatas();
-
 		void InitializeImmediateCommands();
-
 		void InitializeBindlessResources();
 
-		vk::PresentModeKHR GetBestPresentMode();
-		/** Initialization methods end */
+		VkPresentModeKHR GetBestPresentMode();
 
-	private:
 		void ResizeSwapChain(glm::uint2 newFramebufferSize);
 
 		/** Destroy methods */
-	private:
 		void DestroySwapChain();
 		void DestroyFrameDatas();
 		void DestroyImmediateCommands();
 		void DestroyBindlessResources();
 		void FlushDestroyQueues();
 
-		/** Destroy methods end */
-
-		/** Utils */
-	private:
-		/** Utils end */
-
 		/** Rendering interface */
-	private:
 		void UpdateBindlessResources();
 
-		/** Rendering interface end */
-
-		/** Creation helpers */
-	private:
-		void InitVulkanTexture(const FTextureBuilder& builder, THandle<FTexture> handle);
-		void InitPipeline(const FPipelineBuilder& builder, THandle<FPipeline> handle);
-
-		/** Creation helpers end */
-
 		/** Debug */
-	private:
 		static VkBool32 ValidationLayerCallback(
 			VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity,
 			VkDebugUtilsMessageTypeFlagsEXT messageType,
 			const VkDebugUtilsMessengerCallbackDataEXT* callbackData,
 			void* userData
 		);
-
-		template<typename HandleType>
-		void SetResourceName(HandleType vkHandle, FName name) const;
-
-		template<typename HandleType>
-		void SetResourceName(HandleType vkHandle, std::string_view name) const;
-		/* Debug end */
-
-		/* Resource pools */
-	private:
-		TGenPool<FBuffer, kBufferPoolSize> mBufferPool;
-		TGenPool<FTexture, kTexturePoolSize> mTexturePool;
-		TGenPool<FSampler, kSamplerPoolSize> mSamplerPool;
-		TGenPool<FPipeline, kPipelinePoolSize> mPipelinePool;
-		TGenPool<FDescriptorSetLayout, 128> mDescriptorSetLayoutPool;
-		TGenPool<FDescriptorPool, 16> mDescriptorPoolPool;
-		TGenPool<FDescriptorSet, 256> mDescriptorSetPool;
-		TGenPool<FShaderState, 256> mShaderStatePool;
-		TGenPool<FBLAS, kBLASPoolSize> mBLASPool;
-		TGenPool<FTLAS, kTLASPoolSize> mTLASPool;
-
-		/* Resource pools end */
-
-		/* Bindless resources */
-	private:
-		THandle<FDescriptorPool> mBindlessResourcesPool;
-		THandle<FDescriptorSetLayout> mBindlessResourcesLayout;
-		THandle<FDescriptorSet> mBindlessResourcesSet;
-
-		std::vector<FBindlessResourceUpdateRequest> mBindlessResourcesToUpdate;
-
-		/* Bindless resources end */
-
-		/* Vulkan handles */
-	private:
-		vk::Instance mVkInstance = nullptr;
-
-		vk::PhysicalDevice mVkPhysicalDevice = nullptr;
-		vk::PhysicalDeviceProperties mVkPhysicalDeviceProperties = {};
-		vk::PhysicalDeviceAccelerationStructurePropertiesKHR mVkAccelerationStructureProperties = {};
-		vk::PhysicalDeviceRayTracingPipelinePropertiesKHR mVkRayTracingPipelineProperties = {};
-
-		vk::Device mVkDevice = nullptr;
-
-		vk::Queue mVkGraphicsQueue = nullptr;
-		u32 mVkGraphicsQueueFamilyIndex = std::numeric_limits<u32>::max();
-
-		vk::Queue mVkTransferQueue = nullptr;
-		u32 mVkTransferQueueFamilyIndex = std::numeric_limits<u32>::max();
-
-		vk::Queue mVkComputeQueue = nullptr;
-		u32 mVkComputeQueueFamilyIndex = std::numeric_limits<u32>::max();
-
-		vk::DescriptorPool mVkDescriptorPool = nullptr;
-
-		vma::Allocator mVmaAllocator = nullptr;
-
-		/** Vulkan Handles end */
-
-		/** Swapchain */
-	private:
-		vk::SwapchainKHR mVkSwapchain = nullptr;
-		vk::SurfaceKHR mVkWindowSurface = nullptr;
-		vk::SurfaceFormatKHR mVkSurfaceFormat = {};
-		vk::PresentModeKHR mPresentMode = {};
-
-		std::array<THandle<FTexture>, kMaxSwapChainImages> mSwapChainTextures;
-		std::array<vk::Semaphore, kMaxSwapChainImages> mSubmitSemaphores;
-		glm::uint2 mFramebufferSize = glm::uint2(0);
-
-		u32 mNumSwapChainImages = 0;
-		/** Note that this is an index of swap chain image */
-		u32 mCurrentSwapchainImageIndex = 0;
-
-		bool mbRequestedSwapchainResize = false;
-
-		/** Swapchain end */
-
-		/** Frame handing */
-		std::array<FBufferedFrameData, kMaxFramesInFlight> mFrameDatas;
-
-		/** Note that this is an index of buffered frame */
-		u32 mBufferedFrameId = 0;
-		/** Note that this is an index of rendered frame (from Init) */
-		u32 mRenderedFrames = 0;
-
-		/** TODO: move me to better category */
-		bool mbVSync = false;
-
-		/** Frame handing */
-
-		/** Immediate commands */
-	private:
-		vk::Fence mImmediateCommandsFence;
-		vk::CommandPool mImmediateCommandsPool;
-		TUniquePtr<FCommandBuffer> mImmediateCommandsBuffer;
-
-		/** Immediate commands end */
-
-		/** Profiling */
-	private:
-		FTraceGPUCtx mTraceGpuCtx = {};
-		/** Profiling end */
-
-		/** Other */
-	private:
-      FArenaAllocator mPerFrameArena{16 * Memory::kKibi};
-
-		FDestroyQueue mDestroyQueue;
-		vk::DebugUtilsMessengerEXT mVkDebugUtilsMessenger;
-
-		glm::uint2 mViewportSize = glm::uint2(0);
-		EMSAASamples mMaxSupportedSampleCount = EMSAASamples::One;
-
-		/** Other end */
-
-	private:
-		GPUDevice() = default;
-
-	public:
-		DELETE_COPY(GPUDevice);
-
-	public:
-		friend class Engine;
 	};
-
-
-	template <typename HandleType>
-	void GPUDevice::SetResourceName(HandleType vkHandle, FName name) const
-	{
-		SetResourceName(vkHandle, name.ToString());
-	}
-
-	template <typename HandleType>
-	void GPUDevice::SetResourceName(HandleType vkHandle, const std::string_view name) const
-	{
-#if WITH_DEBUG_RENDERING_FEATURES
-		vk::DebugUtilsObjectNameInfoEXT nameInfo = {};
-		nameInfo.objectType = vkHandle.objectType;
-		nameInfo.objectHandle = HandleTraits<HandleType>::CastToU64Handle(vkHandle);
-		const std::string objectName = std::string(name) + std::string(HandleTraits<HandleType>::GetTypePostFix());
-		nameInfo.pObjectName = objectName.c_str();
-		CHECK_VULKAN_HPP(mVkDevice.setDebugUtilsObjectNameEXT(nameInfo));
-#endif // WITH_DEBUG_RENDERING_FEATURES
-	}
 } // Turbo

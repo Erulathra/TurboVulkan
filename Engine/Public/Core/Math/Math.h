@@ -6,72 +6,81 @@
 
 namespace Turbo
 {
-	namespace Math
-	{
-		template <typename T>
-			requires (std::is_floating_point_v<T>)
-		bool NearlyEqual(const T& lhs, const T& rhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
-		{
-			return glm::epsilonEqual(lhs, rhs, epsilon);
-		}
+   template <typename T>
+   concept RealType = (std::is_floating_point_v<T>);
 
-		template <typename T>
-			requires (std::is_floating_point_v<T>)
-		bool NearlyZero(const T& lhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
-		{
-			return glm::epsilonEqual(lhs, static_cast<T>(0), epsilon);
-		}
+   namespace Math
+   {
+	   template <typename T>
+	   T Min(T A, T B)
+	   {
+		   return A < B ? A : B;
+	   }
 
-		template <typename T>
-		T DivideAndRoundUp(T lhs, T rhs)
-		{
-			return glm::ceil(static_cast<fp64>(lhs) / rhs);
-		}
+	   template <typename T>
+	   T Max(T A, T B)
+	   {
+		   return A > B ? A : B;
+	   }
 
-		template<>
-		inline glm::uint3 DivideAndRoundUp<glm::uint3>(glm::uint3 lhs, glm::uint3 rhs)
-		{
-			return glm::uint3(
-				DivideAndRoundUp(lhs.x, rhs.x),
-				DivideAndRoundUp(lhs.y, rhs.y),
-				DivideAndRoundUp(lhs.z, rhs.z)
-			);
-		}
+	   template <RealType T>
+	   bool NearlyEqual(const T& lhs, const T& rhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
+	   {
+		   return glm::epsilonEqual(lhs, rhs, epsilon);
+	   }
 
-		template <typename T>
-		T SafeNormal(T value)
-		{
-			if (glm::length(value) < TURBO_SMALL_NUMBER)
-			{
-				return T(0.f);
-			}
+	   template <RealType T>
+	   bool NearlyZero(const T& lhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
+	   {
+		   return glm::epsilonEqual(lhs, static_cast<T>(0), epsilon);
+	   }
 
-			return glm::normalize(value);
-		}
+	   template <typename T>
+	   T DivideAndRoundUp(T lhs, T rhs)
+	   {
+		   return glm::ceil(static_cast<fp32>(lhs) / rhs);
+	   }
 
-		template <typename T>
-			requires std::is_floating_point_v<T>
-		T NormalizeAngle(T radians)
-		{
-			constexpr T TwoPi = glm::two_pi<T>();
+	   template <>
+	   inline glm::uint3 DivideAndRoundUp<glm::uint3>(glm::uint3 lhs, glm::uint3 rhs)
+	   {
+		   return {DivideAndRoundUp(lhs.x, rhs.x), DivideAndRoundUp(lhs.y, rhs.y), DivideAndRoundUp(lhs.z, rhs.z)};
+	   }
 
-			radians = glm::mod<T>(radians, TwoPi);
-			if (radians < 0.f)
-			{
-				radians += TwoPi;
-			}
+	   template <typename T>
+	   T SafeNormal(T value)
+	   {
+		   if (glm::length(value) < TURBO_SMALL_NUMBER)
+		   {
+			   return T(0.f);
+		   }
 
-			return radians;
-		}
+		   return glm::normalize(value);
+	   }
 
-		template <typename T>
-			requires std::is_integral_v<T>
-		T Modulo(T a, T b)
-		{
-			const T result = a - ((a / b) * b);
-			return result >= 0 ? result : result + b;
-		}
-	};
+	   template <typename T>
+		   requires std::is_floating_point_v<T>
+	   T NormalizeAngle(T radians)
+	   {
+		   constexpr T TwoPi = glm::two_pi<T>();
+
+		   radians = glm::mod<T>(radians, TwoPi);
+		   if (radians < 0.f)
+		   {
+			   radians += TwoPi;
+		   }
+
+		   return radians;
+	   }
+
+	   template <typename T>
+		   requires std::is_integral_v<T>
+	   T Modulo(T a, T b)
+	   {
+		   const T result = a - ((a / b) * b);
+		   return result >= 0 ? result : result + b;
+	   }
+   }; // namespace Math
 
 	template <>
 	inline glm::int3 Math::DivideAndRoundUp(glm::int3 lhs, glm::int3 rhs)
@@ -79,6 +88,15 @@ namespace Turbo
 		return glm::int3(glm::ceil(glm::float3(lhs) / glm::float3(rhs)));
 	}
 
+	/* Safe truncate overloads */
+	template <typename DstT, typename SrcT>
+      requires std::is_integral_v<SrcT> && std::is_unsigned_v<SrcT>
+            && std::is_integral_v<DstT> && std::is_unsigned_v<DstT>
+   DstT SafeTrunc(SrcT x)
+   {
+      TURBO_CHECK(x < std::numeric_limits<i16>::max())
+      return static_cast<DstT>(x);
+   }
 } // Turbo
 
 template <i32 L, typename T>

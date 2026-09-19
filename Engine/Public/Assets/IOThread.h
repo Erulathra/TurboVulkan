@@ -14,7 +14,7 @@ namespace Turbo
 
 	private:
 		vk::CommandPool mVkCommandPool;
-		TUniquePtr<FCommandBuffer> mCommandBuffer;
+		TUniquePtr<CommandBuffer> mCommandBuffer;
 		vk::Semaphore mVkSemaphore;
 		vk::Fence mVkFence;
 

@@ -51,8 +51,8 @@ using namespace std::string_view_literals;
 #define TURBO_CHECK_MSG_SLOW(CONDITION, MESSAGE, ...) {}
 #endif // else WITH_SLOW_ASSERTIONS
 
-#define TURBO_STATIC_ASSERT(CONDITION) static_assert(CONDITION, #CONDITION)
-#define TURBO_STATIC_ASSERT_MSG(CONDITION, MSG) static_assert(CONDITION, "Static assert '" #CONDITION "' failed. Message: " MSG)
+#define TURBO_STATIC_ASSERT(CONDITION) static_assert(CONDITION, #CONDITION);
+#define TURBO_STATIC_ASSERT_MSG(CONDITION, MSG) static_assert(CONDITION, "Static assert '" #CONDITION "' failed. Message: " MSG);
 
 #define UNIMPLEMENTED_BODY()                                                                                           \
 	TURBO_DEBUG_BREAK();                                                                                               \
@@ -69,6 +69,9 @@ using namespace std::string_view_literals;
 		SPDLOG_ERROR("Unimplemented behaviour. Message: `" MESSAGE "`" __VA_OPT__(, ) __VA_ARGS__);                    \
 		UNIMPLEMENTED_BODY();                                                                                          \
 	}
+
+// Utils
+#define ArrayLen(array) (sizeof(array) / sizeof((array)[0]))
 
 #define InvalidDefaultCase                                                                                             \
 	default:                                                                                                           \

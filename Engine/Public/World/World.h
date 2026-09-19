@@ -1,19 +1,19 @@
 #pragma once
 
-#include "Core/DataStructures/Array.h"
+#include "Core/DataStructures/Stack.h"
 
 namespace Turbo
 {
 	class FCamera;
 	struct FMesh;
-	struct FTexture;
+	struct Texture;
 
 	struct FSpawnedByLevelTag {};
 
 	struct World
 	{
-   	TArray<THandle<FMesh>> mLoadedMeshes;
-   	TArray<THandle<FTexture>> mLoadedTextures;
+   	TStaticStack<THandle<FMesh>, 1024> mLoadedMeshes;
+   	TStaticStack<THandle<Texture>, 1024> mLoadedTextures;
 
 	   /* Properties */
    	entt::registry mRegistry;

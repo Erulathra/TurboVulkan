@@ -2,6 +2,7 @@
 
 #include "CommonMacros.h"
 #include "Core/DataStructures/Handle.h"
+#include "Core/Utils/StringUtils.h"
 #include "Graphics/CommandBuffer.h"
 #include "Graphics/Debug.h"
 #include "Graphics/Enums.h"
@@ -12,8 +13,6 @@
 #include "Graphics/Resources.h"
 #include "ProfilingMacros.h"
 #include "TurboLog.h"
-#include "vulkan/vulkan.hpp"
-#include "vulkan/vulkan_to_string.hpp"
 
 namespace Turbo
 {
@@ -124,51 +123,62 @@ namespace Turbo
 
 	void RenderGraph::Init(GPUDevice* gpu)
 	{
-      TURBO_LOG(LogRenderGraph, Info, "Initialzing RenderGraphBuilder")
+		TURBO_LOG(LogRenderGraph, Info, "Initialzing RenderGraphBuilder")
 
-      // TODO(SS): Replace with ZII
-      new(this) RenderGraph();
+		// TODO(SS): Replace with ZII
+		new (this) RenderGraph();
 
-      mGPU = gpu;
+		mGPU = gpu;
 
-      FDescriptorPoolBuilder descriptorPoolBuilder = {};
-      descriptorPoolBuilder
-         .SetMaxSets(kMaxDescriptorSets)
-         .SetPoolRatio(vk::DescriptorType::eUniformBuffer, 2)
-         .SetName(FName("RenderGraphUniforms"));
-      mDescriptorPool = mGPU->CreateDescriptorPool(descriptorPoolBuilder);
-      TURBO_CHECK(mDescriptorPool);
+		const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}};
+		const VkDescriptorPoolCreateInfo poolCreateInfo = {
+			.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
+			.pNext = nullptr,
 
-      FDescriptorSetLayoutBuilder descriptroLayoutBuilder = {};
-      descriptroLayoutBuilder
-         .SetIndex(1)
-         .AddBinding(vk::DescriptorType::eUniformBuffer, 0, 1, {}, FName("rgTextureBindingTable"))
-         .AddBinding(vk::DescriptorType::eUniformBuffer, 1, 1, {}, FName("rgBufferBindingTable"))
-         .SetName(FName("RenderGraphUniforms"));
-      mDescriptorSetLayout = mGPU->CreateDescriptorSetLayout(descriptroLayoutBuilder);
-      TURBO_CHECK(mDescriptorSetLayout)
+			.maxSets = kMaxDescriptorSets,
+			.poolSizeCount = 1,
+			.pPoolSizes = poolSizes,
+		};
 
-      /* Create descriptor set per frame in flight */
-      for (u32 frameId = 0; frameId < kMaxFramesInFlight; ++frameId)
-      {
-			const FName descriptorSetName(fmt::format("RenderGraph_{}", frameId));
-			FDescriptorSetBuilder descriptorSetBuilder;
-			descriptorSetBuilder
-			   .SetDescriptorPool(mDescriptorPool)
-			   .SetLayout(mDescriptorSetLayout)
-			   .SetName(descriptorSetName);
+		CHECK_VULKAN(vkCreateDescriptorPool(mGPU->mVkDevice, &poolCreateInfo, nullptr, &mVkDescriptorPool));
+		mGPU->SetResourceName(VK_OBJECT_TYPE_DESCRIPTOR_POOL, (u64)mVkDescriptorPool, "RenderGraphPool");
 
-			mDescriptorSets[frameId] = mGPU->CreateDescriptorSet(descriptorSetBuilder);
-			TURBO_CHECK(mDescriptorSets[frameId])
-      }
+		mDescriptorSetLayout = mGPU->CreateDescriptorSetLayout({
+		   .mBindings = {
+				{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0, 1, 0, FName("rgTextureBindingTable")},
+				{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, 1, 0, FName("rgBufferBindingTable")},
+			},
+		   .mName = FName("RenderGraphUniforms"),
+		});
+		TURBO_CHECK(mDescriptorSetLayout)
+
+		const DescriptorSetLayout* setLayout = mGPU->AccessDescriptorSetLayout(mDescriptorSetLayout);
+		TURBO_CHECK(setLayout);
+
+		for (u32 i = 0; i < kMaxFramesInFlight; ++i)
+		{
+   		/* Create descriptor set per frame in flight */
+   		const VkDescriptorSetAllocateInfo allocateInfo = {
+   		   .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+   		   .pNext = nullptr,
+
+   			.descriptorPool = mVkDescriptorPool,
+   			.descriptorSetCount = 1,
+            .pSetLayouts = &setLayout->mVkLayout,
+   		};
+
+         TURBO_CHECK(vkAllocateDescriptorSets(mGPU->mVkDevice, &allocateInfo, &mDescriptorSets[i]))
+
+         char name[32];
+         StringUtils::SPrintf(InitStringView(name), "RenderGraph_%i", i);
+         mGPU->SetResourceName(VK_OBJECT_TYPE_DESCRIPTOR_SET, (u64)mDescriptorSets[i], name);
+		}
 	}
 
 	void RenderGraph::Shutdown(GPUDevice* gpu)
 	{
    	TURBO_LOG(LogRenderGraph, Info, "Destroying RenderGraphBuilder")
-
-      mGPU->DestroyDescriptorSetLayout(mDescriptorSetLayout);
-      mGPU->DestroyDescriptorPool(mDescriptorPool);
+      vkDestroyDescriptorPool(gpu->mVkDevice, mVkDescriptorPool, nullptr);
 	}
 
 	FRGResourceHandle RenderGraph::CreateTexture(const FRGTextureInfo& textureInfo)
@@ -178,12 +188,12 @@ namespace Turbo
 		return {ERGResourceType::Texture, static_cast<u32>(mTextures.size() - 1)};
 	}
 
-	FRGResourceHandle RenderGraph::RegisterExternalTexture(THandle<FTexture> texture, ETextureLayout initLayout)
+	FRGResourceHandle RenderGraph::RegisterExternalTexture(THandle<Texture> texture, ETextureLayout initLayout)
 	{
 		return RegisterExternalTexture(texture, initLayout, initLayout);
 	}
 
-	FRGResourceHandle RenderGraph::RegisterExternalTexture(THandle<FTexture> textureHandle, ETextureLayout initLayout, ETextureLayout finalLayout)
+	FRGResourceHandle RenderGraph::RegisterExternalTexture(THandle<Texture> textureHandle, ETextureLayout initLayout, ETextureLayout finalLayout)
 	{
 		TURBO_CHECK(textureHandle)
 
@@ -201,13 +211,13 @@ namespace Turbo
 			}
 		}
 
-		const FTexture* texture = mGPU->AccessTexture(textureHandle);
+		const Texture* texture = mGPU->AccessTexture(textureHandle);
 		TURBO_CHECK(textureHandle);
 
 		FRGTextureInfo textureInfo = {
 			.mWidth = texture->mWidth,
 			.mHeight = texture->mHeight,
-			.mFormat = texture->GetFormat(),
+			.mFormat = texture->mFormat,
 			.mFlags =  texture->mFlags,
 
 			.mExternalTextureHandle = textureHandle,
@@ -280,7 +290,7 @@ namespace Turbo
 		return mBuffers[resourceHandle.GetIndex()];
 	}
 
-	FRGResourceHandle RenderGraph::RegisterExternalBuffer(THandle<FBuffer> bufferHandle)
+	FRGResourceHandle RenderGraph::RegisterExternalBuffer(THandle<Buffer> bufferHandle)
 	{
 		TURBO_CHECK(bufferHandle)
 
@@ -293,7 +303,7 @@ namespace Turbo
 			}
 		}
 
-		const FBuffer* buffer = mGPU->AccessBuffer(bufferHandle);
+		const Buffer* buffer = mGPU->AccessBuffer(bufferHandle);
 		TURBO_CHECK(bufferHandle)
 
 		const FRGBufferInfo externalBufferInfo = {
@@ -319,52 +329,50 @@ namespace Turbo
 		return FRGPassInitializer(*this, passInfo);
 	}
 
-	constexpr vk::AccessFlags2 FindAccessMask(EResourceAccess passType)
+	constexpr VkAccessFlagBits FindAccessMask(EResourceAccess passType)
 	{
 		switch (passType)
 		{
 		case EResourceAccess::Read:
-			return vk::AccessFlagBits2::eMemoryRead;
+   		return VK_ACCESS_MEMORY_READ_BIT;
 		case EResourceAccess::ReadWrite:
-			return vk::AccessFlagBits2::eMemoryWrite | vk::AccessFlagBits2::eMemoryRead;
+			return VkAccessFlagBits(VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT);
 		InvalidDefaultCase;
 		}
 
 		std::unreachable();
 	};
 
-	inline vk::PipelineStageFlags2 FindTextureStageMask(EPassType passType, vk::Format format)
+	inline VkPipelineStageFlags2 FindTextureStageMask(EPassType passType)
 	{
 		switch (passType)
 		{
 		case EPassType::Undefined:
-			return vk::PipelineStageFlagBits2::eAllCommands;
+   		return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 		case EPassType::Graphics:
-			return TextureFormat::HasDepth(format)
-				       ? vk::PipelineStageFlagBits2::eEarlyFragmentTests
-				       : vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+			return VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT;
 		case EPassType::Compute:
-			return vk::PipelineStageFlagBits2::eComputeShader;
+			return VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 		case EPassType::Transfer:
-			return vk::PipelineStageFlagBits2::eTransfer;
+			return VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 		InvalidDefaultCase;
 		}
 
 		std::unreachable();
 	};
 
-	inline vk::PipelineStageFlagBits2 FindBufferStageMask(EPassType passType)
+	inline VkPipelineStageFlagBits2 FindBufferStageMask(EPassType passType)
 	{
 		switch (passType)
 		{
 		case EPassType::Undefined:
-			return vk::PipelineStageFlagBits2::eAllCommands;
+			return VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 		case EPassType::Graphics:
-			return vk::PipelineStageFlagBits2::eDrawIndirect;
+   		return VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT;
 		case EPassType::Compute:
-			return vk::PipelineStageFlagBits2::eComputeShader;
+   		return VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
 		case EPassType::Transfer:
-			return vk::PipelineStageFlagBits2::eTransfer;
+   		return VK_PIPELINE_STAGE_2_TRANSFER_BIT;
 		InvalidDefaultCase;
 		}
 
@@ -397,7 +405,7 @@ namespace Turbo
 			EPassType mLastUseType = EPassType::Graphics;
 			EResourceAccess mAccess = EResourceAccess::ReadWrite;
 			ETextureLayout mLayout = ETextureLayout::Undefined;
-			vk::Format mFormat = vk::Format::eUndefined;
+			VkFormat mFormat = VK_FORMAT_UNDEFINED;
 		};
 
 		entt::dense_map<FRGResourceHandle, FResourceState> resourceData;
@@ -454,23 +462,23 @@ namespace Turbo
 							? ETextureLayout::TransferSrc
 							: ETextureLayout::ReadOnly;
 
-					newBarrier.mSrcStageMask = FindTextureStageMask(srcData.mLastUseType, srcData.mFormat);
+					newBarrier.mSrcStageMask = FindTextureStageMask(srcData.mLastUseType);
 					newBarrier.mDstStageMask =
 						pass.mPassType == EPassType::Compute
-							? vk::PipelineStageFlagBits2::eAllCommands
-							: vk::PipelineStageFlagBits2::eAllGraphics;
+							? VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+							: VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT;
 
 					newBarrier.mSrcAccessMask = FindAccessMask(srcData.mAccess);
 					newBarrier.mDstAccessMask =
 						pass.mPassType == EPassType::Transfer
-							? vk::AccessFlagBits2::eTransferRead
-							: vk::AccessFlagBits2::eShaderRead;
+							? VK_ACCESS_2_TRANSFER_READ_BIT
+							: VK_ACCESS_2_SHADER_READ_BIT;
 
 					srcData.mLastUseType = pass.mPassType;
 					srcData.mAccess = EResourceAccess::Read;
 					srcData.mLayout = ETextureLayout::ReadOnly;
 
-					TURBO_LOG(LogRenderGraph, Display, "[Read Only] {}, {}", GetTextureInfo(read).mName, newBarrier.ToString())
+					TURBO_LOG(LogRenderGraph, Display, "[Read Only] {}", GetTextureInfo(read).mName)
 				}
 			}
 
@@ -485,17 +493,17 @@ namespace Turbo
 				{
 					newBarrier.mOldLayout = srcDataIt->second.mLayout;
 					newBarrier.mSrcAccessMask = FindAccessMask(srcDataIt->second.mAccess);
-					newBarrier.mSrcStageMask = FindTextureStageMask(srcDataIt->second.mLastUseType, srcDataIt->second.mFormat);
+					newBarrier.mSrcStageMask = FindTextureStageMask(srcDataIt->second.mLastUseType);
 				}
 				else
 				{
 					// This pass creates new texture
 					newBarrier.mOldLayout = ETextureLayout::Undefined;
-					newBarrier.mSrcAccessMask = vk::AccessFlagBits2::eNone;
-					newBarrier.mSrcStageMask = vk::PipelineStageFlagBits2::eNone;
+					newBarrier.mSrcAccessMask = VK_ACCESS_2_NONE;
+					newBarrier.mSrcStageMask = VK_PIPELINE_STAGE_2_NONE;
 
 					resourceData[write] = {
-						.mFormat = GetTextureFormat(write)
+						.mFormat = GetTextureInfo(write).mFormat
 					};
 				}
 
@@ -517,9 +525,9 @@ namespace Turbo
 				}
 
 				FResourceState& currentData = resourceData.at(write);
-				newBarrier.mDstStageMask = FindTextureStageMask(pass.mPassType, currentData.mFormat);
+				newBarrier.mDstStageMask = FindTextureStageMask(pass.mPassType);
 
-				TURBO_LOG(LogRenderGraph, Display, "[Read Write] {} {}", GetTextureInfo(write).mName, newBarrier.ToString())
+				TURBO_LOG(LogRenderGraph, Display, "[Read Write] {}", GetTextureInfo(write).mName)
 
 
 				currentData.mLastUseType = pass.mPassType;
@@ -545,8 +553,8 @@ namespace Turbo
    				if (textureInfo.mFinalLayout != ETextureLayout::Undefined)
    				{
       				FRGTextureMemoryBarrier& newBarrier = mExternalTexturesBarriers.emplace_back();
-      				newBarrier.mSrcStageMask = FindTextureStageMask(srcData.mLastUseType, srcData.mFormat);
-      				newBarrier.mDstStageMask = vk::PipelineStageFlagBits2::eAllCommands;
+      				newBarrier.mSrcStageMask = FindTextureStageMask(srcData.mLastUseType);
+      				newBarrier.mDstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
 
       				newBarrier.mSrcAccessMask = FindAccessMask(srcData.mAccess);
       				newBarrier.mDstAccessMask = FindAccessMask(EResourceAccess::ReadWrite);
@@ -650,8 +658,8 @@ namespace Turbo
 				else
 				{
 					// This pass creates a new buffer
-					newBarrier.mSrcAccessMask = vk::AccessFlagBits2::eNone;
-					newBarrier.mSrcStageMask = vk::PipelineStageFlagBits2::eNone;
+					newBarrier.mSrcAccessMask = VK_ACCESS_2_NONE;
+					newBarrier.mSrcStageMask = VK_PIPELINE_STAGE_2_NONE;
 
 					resourceData[write] = {};
 				}
@@ -671,7 +679,7 @@ namespace Turbo
 		CompileBufferSynchronization();
 	}
 
-   void RenderGraph::Execute(GPUDevice* gpu, FCommandBuffer& cmd)
+   void RenderGraph::Execute(GPUDevice* gpu, CommandBuffer& cmd)
 	{
 		TRACE_ZONE_SCOPED()
 		TURBO_LOG(LogRenderGraph, Display, "Executing render graph");
@@ -692,7 +700,7 @@ namespace Turbo
 			{
    			TURBO_LOG(LogRenderGraph, Display, "Registering external texture: {}", textureInfo.mName);
 
-   			const THandle<FTexture> texture = textureInfo.mExternalTextureHandle;
+   			const THandle<Texture> texture = textureInfo.mExternalTextureHandle;
    			TURBO_CHECK(texture)
 
    			renderResources.mTextures.push_back(texture);
@@ -701,17 +709,16 @@ namespace Turbo
 			{
    			TURBO_LOG(LogRenderGraph, Display, "Allocating texture: {}", textureInfo.mName);
 
-   			FTextureBuilder builder = {
+   			TextureBuilder builder = {
    				.mWidth = textureInfo.mWidth,
    				.mHeight = textureInfo.mHeight,
    				.mFlags = textureInfo.mFlags,
    				.mFormat = textureInfo.mFormat,
    				.mType = ETextureType::Texture2D,
-   				.mNumSamples = textureInfo.mNumSamples,
    				.mName = textureInfo.mName
    			};
 
-   			const THandle<FTexture> texture = gpu->CreateTexture(builder);
+   			const THandle<Texture> texture = gpu->CreateTexture(builder);
    			TURBO_CHECK(texture)
 
    			renderResources.mTextures.push_back(texture);
@@ -727,7 +734,7 @@ namespace Turbo
 			{
    			TURBO_LOG(LogRenderGraph, Display, "Registering external buffer: {}", bufferInfo.mName);
 
-   			const THandle<FBuffer> buffer = bufferInfo.mExternalBufferHandle;
+   			const THandle<Buffer> buffer = bufferInfo.mExternalBufferHandle;
    			TURBO_CHECK(buffer)
 
    			renderResources.mBuffers.push_back(buffer);
@@ -736,14 +743,14 @@ namespace Turbo
 			{
    			TURBO_LOG(LogRenderGraph, Display, "Allocating buffer: {}", bufferInfo.mName);
 
-   			FBufferBuilder builder = {
+   			BufferBuilder builder = {
    				.mBufferFlags = bufferInfo.mBufferFlags,
    				.mSize = bufferInfo.mSize,
    				.mName = bufferInfo.mName
    			};
 
    			const FRGResourceHandle handle(ERGResourceType::Buffer, bufferId, false);
-   			const THandle<FBuffer> buffer = gpu->CreateBuffer(builder);
+   			const THandle<Buffer> buffer = gpu->CreateBuffer(builder);
    			TURBO_CHECK(buffer)
 
    			renderResources.mBuffers.push_back(buffer);
@@ -755,7 +762,7 @@ namespace Turbo
 		{
    		TURBO_LOG(LogRenderGraph, Display, "Uploading data to \"{}\" buffer", mBuffers[bufferUpload.mTargetBuffer.GetIndex()].mName);
 
-			const FBuffer* buffer = gpu->AccessBuffer(renderResources.GetBuffer(bufferUpload.mTargetBuffer));
+			const Buffer* buffer = gpu->AccessBuffer(renderResources.GetBuffer(bufferUpload.mTargetBuffer));
 			std::memcpy(
 				static_cast<ByteType*>(buffer->mMappedAddress) + bufferUpload.mOffset,
 				bufferUpload.mData,
@@ -769,17 +776,17 @@ namespace Turbo
 
 		   /* Create buffer address table */
 			static const FName bufferAddressTableName("BufferAddressTable");
-			const THandle<FBuffer> bufferAddressTableHandle = gpu->CreateBuffer({
-				.mBufferFlags = EBufferFlags::UniformBuffer | EBufferFlags::CreateMapped,
-				.mSize = kBufferAddressTableSize * sizeof(FDeviceAddress),
+			const THandle<Buffer> bufferAddressTableHandle = gpu->CreateBuffer({
+				.mBufferFlags = (EBufferFlags::UniformBuffer | EBufferFlags::CreateMapped),
+				.mSize = kBufferAddressTableSize * sizeof(DeviceAddress),
 				.mName = bufferAddressTableName,
 			});
-			const FBuffer* bufferAddressTable = gpu->AccessBuffer(bufferAddressTableHandle);
-			FDeviceAddress* batMappedAddress = reinterpret_cast<FDeviceAddress*>(bufferAddressTable->mMappedAddress);
+			const Buffer* bufferAddressTable = gpu->AccessBuffer(bufferAddressTableHandle);
+			DeviceAddress* batMappedAddress = reinterpret_cast<DeviceAddress*>(bufferAddressTable->mMappedAddress);
 
 			for (u32 bufferId = 0; bufferId < renderResources.mBuffers.size(); ++bufferId)
 			{
-   			const FBuffer* buffer = gpu->AccessBuffer(renderResources.mBuffers[bufferId]);
+   			const Buffer* buffer = gpu->AccessBuffer(renderResources.mBuffers[bufferId]);
             TURBO_CHECK(buffer)
 
             batMappedAddress[bufferId] = buffer->mDeviceAddress;
@@ -787,12 +794,12 @@ namespace Turbo
 
          /* Create texture index table */
          static const FName textureIndexTableName("TextureIndexTable");
-         const THandle<FBuffer> textureIndexTableHandle = gpu->CreateBuffer({
+         const THandle<Buffer> textureIndexTableHandle = gpu->CreateBuffer({
             .mBufferFlags = EBufferFlags::UniformBuffer | EBufferFlags::CreateMapped,
             .mSize = kTextureBindingTableSize * sizeof(FHandle::IndexType),
             .mName = textureIndexTableName,
          });
-         const FBuffer* textureIndexTable = gpu->AccessBuffer(textureIndexTableHandle);
+         const Buffer* textureIndexTable = gpu->AccessBuffer(textureIndexTableHandle);
          FHandle::IndexType* titMappedAddress = reinterpret_cast<FHandle::IndexType*>(textureIndexTable->mMappedAddress);
 
          for (u32 textureId = 0; textureId < renderResources.mTextures.size(); ++textureId)
@@ -800,35 +807,41 @@ namespace Turbo
 				titMappedAddress[textureId] = renderResources.mTextures[textureId].GetIndex();
 			}
 
-			renderResources.mDescriptorSet = mDescriptorSets[gpu->GetFrameInFlightId()];
-			FDescriptorSet* descriptorSet = gpu->AccessDescriptorSet(renderResources.mDescriptorSet);
+			renderResources.mDescriptorSet = mDescriptorSets[gpu->mFrameInFlight];
 
-			// TODO: Replace with abstraction (?)
-			std::array<vk::WriteDescriptorSet, 2> writeSets;
+			// TODO(SS): Replace with Descriptor buffer
+			VkWriteDescriptorSet writeSets[2];
+			Memory::MemZero(writeSets, sizeof(writeSets));
 
-			vk::WriteDescriptorSet& batWrite = writeSets[0];
-			batWrite.dstSet = descriptorSet->mVkDescriptorSet;
+			VkWriteDescriptorSet& batWrite = writeSets[0];
+			batWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			batWrite.pNext = nullptr;
+			batWrite.dstSet = renderResources.mDescriptorSet;
 			batWrite.descriptorCount = 1;
-			batWrite.descriptorType = vk::DescriptorType::eUniformBuffer;
+			batWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			batWrite.dstBinding = 0;
-			vk::DescriptorBufferInfo batBufferInfo = {};
-			batBufferInfo.buffer = bufferAddressTable->mVkBuffer;
-			batBufferInfo.offset = 0;
-			batBufferInfo.range = vk::WholeSize;
+			VkDescriptorBufferInfo batBufferInfo = {
+				.buffer = bufferAddressTable->mVkBuffer,
+				.offset = 0,
+				.range = VK_WHOLE_SIZE,
+			};
 			batWrite.pBufferInfo = &batBufferInfo;
 
-			vk::WriteDescriptorSet& titWrite= writeSets[1];
-			titWrite.dstSet = descriptorSet->mVkDescriptorSet;
+			VkWriteDescriptorSet& titWrite = writeSets[1];
+			titWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			titWrite.pNext = nullptr;
+			titWrite.dstSet = renderResources.mDescriptorSet;
 			titWrite.descriptorCount = 1;
-			titWrite.descriptorType = vk::DescriptorType::eUniformBuffer;
+			titWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			titWrite.dstBinding = 1;
-			vk::DescriptorBufferInfo titBufferInfo = {};
-			titBufferInfo.buffer = textureIndexTable->mVkBuffer;
-			titBufferInfo.offset = 0;
-			titBufferInfo.range = vk::WholeSize;
+			VkDescriptorBufferInfo titBufferInfo = {
+			   .buffer = textureIndexTable->mVkBuffer,
+				.offset = 0,
+				.range = VK_WHOLE_SIZE,
+			};
 			titWrite.pBufferInfo = &titBufferInfo;
 
-			gpu->GetVkDevice().updateDescriptorSets(2, writeSets.data(), 0, nullptr);
+			vkUpdateDescriptorSets(gpu->mVkDevice, 2, writeSets, 0, nullptr);
 
 			// Destroy buffers at the end of the frame.
 			gpu->DestroyBuffer(bufferAddressTableHandle);
@@ -838,57 +851,50 @@ namespace Turbo
 		for (u32 passId = 0; passId < mRenderPasses.size(); ++passId)
 		{
 			const FRGPassInfo& pass = mRenderPasses[passId];
-			DEBUG_LABEL_REGION(cmd, pass.mName);
+			DEBUG_LABEL_REGION(cmd, pass.mName.ToCString());
 
 			TURBO_LOG(LogRenderGraph, Display, "Begin render pass: {}", pass.mName);
 
 			// Add a barrier
 			FRGPassTextureBarriers& passImageBarriers = mPerPassTextureBarriers[passId];
 
-			std::vector<vk::ImageMemoryBarrier2> imageBarriers;
+			// TODO(SS): Replace with arena
+			std::vector<VkImageMemoryBarrier2> imageBarriers;
 			imageBarriers.reserve(passImageBarriers.size());
 
 			for (const FRGTextureMemoryBarrier& rgBarrier : passImageBarriers)
 			{
-				THandle<FTexture> textureHandle = renderResources.GetTexture(rgBarrier.mTexture);
-				TURBO_LOG(
-					LogRenderGraph, Display, "[Image Barrier] Texture: {}; ({}, {}, {}) -> ({}, {}, {})",
-					gpu->AccessTexture(textureHandle)->mName,
-					magic_enum::enum_name(rgBarrier.mOldLayout),
-					vk::to_string(rgBarrier.mSrcStageMask),
-					vk::to_string(rgBarrier.mSrcAccessMask),
-					magic_enum::enum_name(rgBarrier.mNewLayout),
-					vk::to_string(rgBarrier.mSrcStageMask),
-					vk::to_string(rgBarrier.mDstAccessMask)
-				);
-
+				THandle<Texture> textureHandle = renderResources.GetTexture(rgBarrier.mTexture);
 				imageBarriers.push_back(rgBarrier.ToVkImageBarrier(gpu, textureHandle));
 			}
 
 			FRGPassBufferBarriers& passBufferBarriers = mPerPassBufferBarriers[passId];
 
-			std::vector<vk::BufferMemoryBarrier2> bufferBarriers;
+			std::vector<VkBufferMemoryBarrier2> bufferBarriers;
 			bufferBarriers.reserve(mPerPassBufferBarriers[passId].size());
 
 			for (const FRGBufferMemoryBarrier& rgBarrier : passBufferBarriers)
 			{
-				THandle<FBuffer> bufferHandle = renderResources.GetBuffer(rgBarrier.mBuffer);
+				THandle<Buffer> bufferHandle = renderResources.GetBuffer(rgBarrier.mBuffer);
 				bufferBarriers.push_back(rgBarrier.ToVkBufferBarrier(gpu, bufferHandle));
 
 				TURBO_LOG(LogRenderGraph, Display, "[Buffer Barrier] Buffer: {}", gpu->AccessBuffer(bufferHandle)->mName);
 			}
 
-			vk::DependencyInfo dependencyInfo = {};
-			dependencyInfo.imageMemoryBarrierCount = imageBarriers.size();
-			dependencyInfo.pImageMemoryBarriers = imageBarriers.data();
-			dependencyInfo.bufferMemoryBarrierCount = bufferBarriers.size();
-			dependencyInfo.pBufferMemoryBarriers = bufferBarriers.data();
+			VkDependencyInfo dependencyInfo = {
+				.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+				.pNext = nullptr,
+				.bufferMemoryBarrierCount = SafeTrunc<u32>(bufferBarriers.size()),
+				.pBufferMemoryBarriers = bufferBarriers.data(),
+				.imageMemoryBarrierCount = SafeTrunc<u32>(imageBarriers.size()),
+				.pImageMemoryBarriers = imageBarriers.data(),
+			};
 
-			cmd.PipelineBarrier(dependencyInfo);
+			vkCmdPipelineBarrier2(cmd.mVkCommandBuffer, &dependencyInfo);
 
 			if (pass.mPassType == EPassType::Graphics)
 			{
-				FRenderingAttachments renderingAttachments;
+				RenderingAttachments renderingAttachments;
 
 				// Bind color attachments
 				for (u32 attachmentId = 0; attachmentId < kMaxColorAttachments; ++attachmentId)
@@ -897,18 +903,12 @@ namespace Turbo
 					{
 						const FRGAttachment attachment = pass.mColorAttachments[attachmentId];
 
-						FAttachment attachmentInfo = {
+						Attachment attachmentInfo = {
 							.mTexture = renderResources.GetTexture(attachment.mTexture),
 							.mLoadOp = attachment.mLoadOp,
 							.mStoreOp = attachment.mStoreOp,
 							.mClearColor = attachment.mClearColor,
 						};
-
-						if (attachment.mResolveTexture.IsValid())
-						{
-							attachmentInfo.mResolveTexture = renderResources.GetTexture(attachment.mResolveTexture),
-							attachmentInfo.mResolveMode = attachment.mResolveMode;
-						}
 
 						renderingAttachments.AddColorAttachment(attachmentInfo);
 
@@ -925,18 +925,12 @@ namespace Turbo
 				{
 					const FRGAttachment& attachment = pass.mDepthStencilAttachment;
 
-					FAttachment attachmentInfo = {
+					Attachment attachmentInfo = {
 						.mTexture = renderResources.GetTexture(attachment.mTexture),
 						.mLoadOp = attachment.mLoadOp,
 						.mStoreOp = attachment.mStoreOp,
 						.mClearColor = attachment.mClearColor,
 					};
-
-					if (attachment.mResolveTexture.IsValid())
-					{
-						attachmentInfo.mResolveTexture = renderResources.GetTexture(attachment.mResolveTexture),
-						attachmentInfo.mResolveMode = attachment.mResolveMode;
-					}
 
 					renderingAttachments.SetDepthAttachment(attachmentInfo);
 
@@ -983,7 +977,7 @@ namespace Turbo
          const FRGTextureInfo& textureInfo = mTextures[textureId];
          if (textureInfo.mExternalTextureHandle.IsValid() == false)
          {
-            THandle<FTexture> textureHandle = renderResources.mTextures[textureId];
+            THandle<Texture> textureHandle = renderResources.mTextures[textureId];
             TURBO_LOG(LogRenderGraph, Display, "Destroying texture: {}", gpu->AccessTexture(textureHandle)->mName);
    			gpu->DestroyTexture(textureHandle);
          }
@@ -995,7 +989,7 @@ namespace Turbo
 		   const FRGBufferInfo& bufferInfo = mBuffers[bufferId];
 			if (bufferInfo.mExternalBufferHandle.IsValid() == false)
 			{
-            THandle<FBuffer> bufferHandle = renderResources.mBuffers[bufferId];
+            THandle<Buffer> bufferHandle = renderResources.mBuffers[bufferId];
             TURBO_LOG(LogRenderGraph, Display, "Destroying buffer: {}", gpu->AccessBuffer(bufferHandle)->mName);
 
             gpu->DestroyBuffer(bufferHandle);
@@ -1005,31 +999,23 @@ namespace Turbo
 		TURBO_LOG(LogRenderGraph, Display, "Final external resources barrier.");
 
 		// Transition external textures to their target layouts
-		std::vector<vk::ImageMemoryBarrier2> imageBarriers;
+		std::vector<VkImageMemoryBarrier2> imageBarriers;
 		imageBarriers.reserve(mExternalTexturesBarriers.size());
 
 		for (const FRGTextureMemoryBarrier& rgBarrier : mExternalTexturesBarriers)
 		{
-			const THandle<FTexture> textureHandle = renderResources.GetTexture(rgBarrier.mTexture);
+			const THandle<Texture> textureHandle = renderResources.GetTexture(rgBarrier.mTexture);
 			imageBarriers.push_back(rgBarrier.ToVkImageBarrier(gpu, textureHandle));
-
-			TURBO_LOG(
-				LogRenderGraph, Display, "[External Image Barrier] Texture: {}; ({}, {}, {}) -> ({}, {}, {})",
-				gpu->AccessTexture(textureHandle)->mName,
-				magic_enum::enum_name(rgBarrier.mOldLayout),
-				vk::to_string(rgBarrier.mSrcStageMask),
-				vk::to_string(rgBarrier.mSrcAccessMask),
-				magic_enum::enum_name(rgBarrier.mNewLayout),
-				vk::to_string(rgBarrier.mSrcStageMask),
-				vk::to_string(rgBarrier.mDstAccessMask)
-			);
 		}
 
-		vk::DependencyInfo dependencyInfo = {};
-		dependencyInfo.imageMemoryBarrierCount = imageBarriers.size();
-		dependencyInfo.pImageMemoryBarriers = imageBarriers.data();
+		VkDependencyInfo dependencyInfo = {
+		   .sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
+			.pNext = nullptr,
+			.imageMemoryBarrierCount = SafeTrunc<u32>(imageBarriers.size()),
+			.pImageMemoryBarriers = imageBarriers.data(),
+		};
 
-		cmd.PipelineBarrier(dependencyInfo);
+		vkCmdPipelineBarrier2(cmd.mVkCommandBuffer, &dependencyInfo);
 	}
 
 	void RenderGraph::Reset()
@@ -1043,11 +1029,5 @@ namespace Turbo
 		mQueuedBufferUploads.clear();
 
 		mAllocator.Clear();
-	}
-
-	vk::Format RenderGraph::GetTextureFormat(FRGResourceHandle resourceHandle) const
-	{
-		TURBO_CHECK(resourceHandle.GetType() == ERGResourceType::Texture)
-		return mTextures[resourceHandle.GetIndex()].mFormat;
 	}
 } // Turbo

@@ -6,6 +6,8 @@
 #include "spdlog/fmt/bundled/format.h"
 #include <cstddef>
 
+// TODO(SS): Add enabled bit fast iteration
+
 namespace Turbo
 {
 	template <typename Type, FHandle::IndexType size>

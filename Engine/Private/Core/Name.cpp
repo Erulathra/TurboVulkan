@@ -58,7 +58,7 @@ namespace Turbo {
 		return *mStringPtr;
 	}
 
-	ConstString FName::ToCString() const
+	LiteralString FName::ToCString() const
 	{
 		return mStringPtr->c_str();
 	}

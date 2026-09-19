@@ -23,7 +23,7 @@ namespace Turbo
 
 	void EditorViewportWindow::Shutdown(Engine* engine)
 	{
-		for (THandle<FTexture> texture : mRenderedTextures)
+		for (THandle<Texture> texture : mRenderedTextures)
 		{
 			engine->mGPU->DestroyTexture(texture);
 		}
@@ -82,7 +82,7 @@ namespace Turbo
 		});
 
 		// Destroy old textures
-		for (THandle<FTexture> texture : mRenderedTextures)
+		for (THandle<Texture> texture : mRenderedTextures)
 		{
 			engine->mGPU->DestroyTexture(texture);
 		}
@@ -93,7 +93,7 @@ namespace Turbo
 		mRenderedTextures.reserve(numBufferedFrames);
 		for (u32 frameId = 0; frameId < numBufferedFrames; ++frameId)
 		{
-			FTextureBuilder builder = {};
+			TextureBuilder builder = {};
 			builder
 				.Init(vk::Format::eR8G8B8A8Unorm, ETextureType::Texture2D, ETextureFlags::Default)
 				.SetSize(glm::uint3(newSize, 1))

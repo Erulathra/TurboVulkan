@@ -3,17 +3,12 @@
 #include "CommonMacros.h"
 #include "CommonTypeDefs.h"
 #include "Core/Platform.h"
-#include "glm/ext/scalar_integer.hpp"
 #include <bit>
 #include <cstddef>
 #include <cstring>
 
 namespace Turbo::Memory
 {
-   constexpr SizeType kKibi = 1 << 10;
-	constexpr SizeType kMebi = 1 << 20;
-	constexpr SizeType kGibi = 1 << 30;
-
 	template<typename T>
 	requires std::is_integral_v<T> || std::is_pointer_v<T>
 	constexpr T Align4(T value)

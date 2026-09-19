@@ -7,9 +7,9 @@
 
 namespace Turbo
 {
-	struct FBuffer;
-	struct FPipeline;
-	class FCommandBuffer;
+	struct Buffer;
+	struct Pipeline;
+	class CommandBuffer;
 
 	struct FMaterial final
 	{
@@ -33,23 +33,23 @@ namespace Turbo
 			glm::float4x4 mModelToWorld;
 			glm::float3x3 mNormalModelToWorld;
 
-			FDeviceAddress mMaterialData = kNullDeviceAddress;
-			FDeviceAddress mMaterialInstance = kNullDeviceAddress;
-			FDeviceAddress mMeshData = kNullDeviceAddress;
+			DeviceAddress mMaterialData = kNullDeviceAddress;
+			DeviceAddress mMaterialInstance = kNullDeviceAddress;
+			DeviceAddress mMeshData = kNullDeviceAddress;
 		};
 
 		struct PushConstants final
 		{
-			FDeviceAddress mViewData = kNullDeviceAddress;
-			FDeviceAddress mSceneData = kNullDeviceAddress;
-			FDeviceAddress mLightData = kNullDeviceAddress;
+			DeviceAddress mViewData = kNullDeviceAddress;
+			DeviceAddress mSceneData = kNullDeviceAddress;
+			DeviceAddress mLightData = kNullDeviceAddress;
 
-			FDeviceAddress mDrawData = kNullDeviceAddress;
+			DeviceAddress mDrawData = kNullDeviceAddress;
 		};
 
-		THandle<FPipeline> mGraphicsPipeline = {};
-		THandle<FPipeline> mDepthOnlyPipeline = {};
-		THandle<FBuffer> mDataBuffer = {};
+		THandle<Pipeline> mGraphicsPipeline = {};
+		THandle<Pipeline> mDepthOnlyPipeline = {};
+		THandle<Buffer> mDataBuffer = {};
 		u32 mPerInstanceDataSize = 0;
 		u32 mMaterialDataSize = 0;
 		u32 mMaxInstances = 0;
@@ -63,8 +63,8 @@ namespace Turbo
 
 	struct FMaterialBuilder
 	{
-		FPipelineBuilder* mGraphicsPipeline = nullptr;
-		FPipelineBuilder* mDepthOnlyPipeline = nullptr;
+		PipelineBuilder* mGraphicsPipeline = nullptr;
+		PipelineBuilder* mDepthOnlyPipeline = nullptr;
 		size_t mMaxInstances = 1;
 
 		size_t mMaterialDataSize = 0;
@@ -84,8 +84,8 @@ namespace Turbo
 		void Destroy(GPUDevice* gpu);
 
 	public:
-		static FPipelineBuilder CreateOpaquePipeline(std::string_view shaderName);
-		static FPipelineBuilder CreateDepthPrepassPipeline(std::string_view shaderName);
+		static PipelineBuilder CreateOpaquePipeline(std::string_view shaderName);
+		static PipelineBuilder CreateDepthPrepassPipeline(std::string_view shaderName);
 
 	public:
 		THandle<FMaterial> CreateMaterial(const FMaterialBuilder& builder);
@@ -95,14 +95,14 @@ namespace Turbo
 		THandle<FMaterial::Instance> CreateMaterialInstance(THandle<FMaterial> materialHandle);
 
 		template<typename PerInstanceData>
-		void UpdateMaterialInstance(FCommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, PerInstanceData* data);
-		void UpdateMaterialInstance(FCommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, std::span<ByteType> data);
-		[[nodiscard]] FDeviceAddress GetMaterialInstanceAddress(THandle<FMaterial::Instance> instanceHandle) const;
+		void UpdateMaterialInstance(CommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, PerInstanceData* data);
+		void UpdateMaterialInstance(CommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, std::span<ByteType> data);
+		[[nodiscard]] DeviceAddress GetMaterialInstanceAddress(THandle<FMaterial::Instance> instanceHandle) const;
 
 		template<typename MaterialData>
-		void UpdateMaterialData(FCommandBuffer& cmd, THandle<FMaterial> handle, MaterialData* data);
-		auto UpdateMaterialData(FCommandBuffer& cmd, THandle<FMaterial> handle, std::span<ByteType> data) -> void;
-		[[nodiscard]] FDeviceAddress GetMaterialDataAddress(THandle<FMaterial> handle) const;
+		void UpdateMaterialData(CommandBuffer& cmd, THandle<FMaterial> handle, MaterialData* data);
+		auto UpdateMaterialData(CommandBuffer& cmd, THandle<FMaterial> handle, std::span<ByteType> data) -> void;
+		[[nodiscard]] DeviceAddress GetMaterialDataAddress(THandle<FMaterial> handle) const;
 
 	public:
 		[[nodiscard]] static size_t CalculateInstanceByteOffset(const FMaterial& material, u32 instanceIndex);
@@ -135,13 +135,13 @@ namespace Turbo
 	};
 
 	template <typename PerInstanceData>
-	void FMaterialManager::UpdateMaterialInstance(FCommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, PerInstanceData* data)
+	void FMaterialManager::UpdateMaterialInstance(CommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, PerInstanceData* data)
 	{
 		UpdateMaterialInstance(cmd, instanceHandle, std::span<ByteType>(reinterpret_cast<ByteType*>(data), sizeof(PerInstanceData)));
 	}
 
 	template <typename MaterialData>
-	void FMaterialManager::UpdateMaterialData(FCommandBuffer& cmd, THandle<FMaterial> handle, MaterialData* data)
+	void FMaterialManager::UpdateMaterialData(CommandBuffer& cmd, THandle<FMaterial> handle, MaterialData* data)
 	{
 		UpdateMaterialData(cmd, handle, std::span<ByteType>(reinterpret_cast<ByteType*>(data), sizeof(MaterialData)));
 	}

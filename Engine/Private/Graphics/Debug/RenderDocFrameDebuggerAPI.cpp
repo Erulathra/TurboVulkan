@@ -7,6 +7,8 @@
 #define _AMD64_
 #endif // _AMD64_
 #include "libloaderapi.h"
+#else
+#include <dlfcn.h>
 #endif // PLATFORM_WINDOWS
 
 namespace Turbo
@@ -69,7 +71,7 @@ namespace Turbo
 
 		gpu->SubmitMainCommandBufferAndWaitIdle();
 		mApi->StartFrameCapture(
-			RENDERDOC_DEVICEPOINTER_FROM_VKINSTANCE(static_cast<VkInstance>(gpu->GetVkInstance())),
+			RENDERDOC_DEVICEPOINTER_FROM_VKINSTANCE(gpu->mVkInstance),
 			nullptr
 			);
 	}
@@ -83,7 +85,7 @@ namespace Turbo
 
 		gpu->SubmitMainCommandBufferAndWaitIdle();
 		mApi->EndFrameCapture(
-			RENDERDOC_DEVICEPOINTER_FROM_VKINSTANCE(static_cast<VkInstance>(gpu->GetVkInstance())),
+			RENDERDOC_DEVICEPOINTER_FROM_VKINSTANCE(gpu->mVkInstance),
 			nullptr
 			);
 	}

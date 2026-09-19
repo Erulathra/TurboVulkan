@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Core/DataStructures/Handle.h"
-#include "Enums.h"
+#include "Graphics/Enums.h"
 #include "Core/Math/Color.h"
 #include "Graphics/GraphicsCore.h"
 #include "Graphics/Resources.h"
@@ -11,139 +11,109 @@ namespace Turbo
 {
 	class GPUDevice;
 
-	enum class EClearColor : u8
+	struct Attachment
 	{
-		TransparentBlack, // {0, 0, 0, 0}
-		OpaqueBlack, // {0, 0, 0, 1}
-		TransparentWhite, // {1, 1, 1, 0}
-		OpaqueWhite, // {1, 1, 1, 1}
-
-		Zero = OpaqueBlack,
-		One = OpaqueWhite
-	};
-
-	enum class ELoadOp : u8
-	{
-		Load,
-		Clear,
-		DontCare
-	};
-
-	enum class EStoreOp : u8
-	{
-		Store,
-		DontCare
-	};
-
-	enum class EResolveMode : u8
-	{
-		None,
-		SampleZero,
-		Average,
-		Min,
-		Max
-	};
-
-	struct FAttachment
-	{
-		THandle<FTexture> mTexture = {};
+		THandle<Texture> mTexture = {};
 		ELoadOp mLoadOp = ELoadOp::Load;
 		EStoreOp mStoreOp = EStoreOp::Store;
 		EClearColor mClearColor = EClearColor::Zero;
-
-		THandle<FTexture> mResolveTexture = {};
-		EResolveMode mResolveMode = EResolveMode::Average;
 	};
 
-	struct FRenderingAttachments final
+	struct RenderingAttachments
 	{
-		FRenderingAttachments& Reset();
+		u32 mNumColorAttachments = 0;
+		Attachment mColorAttachments[kMaxColorAttachments];
+		Attachment mDepthAttachment = {};
 
-		FRenderingAttachments& AddColorAttachment(const FAttachment& attachment)
+		RenderingAttachments& Reset();
+		RenderingAttachments& AddColorAttachment(const Attachment& attachment)
 		{
 			mColorAttachments[mNumColorAttachments++] = attachment;
 			return *this;
 		}
-
-		FRenderingAttachments& SetDepthAttachment(const FAttachment& attachment)
+		RenderingAttachments& SetDepthAttachment(const Attachment& attachment)
 		{
 			mDepthAttachment = attachment;
 			return *this;
 		}
-
-		u32 mNumColorAttachments = 0;
-		std::array<FAttachment, kMaxColorAttachments> mColorAttachments = {};
-		FAttachment mDepthAttachment = {};
 	};
 
-	struct FCopyBufferParams
+	struct ClearImageParams
 	{
-		THandle<FBuffer> mSrc = {};
-		vk::DeviceSize mSrcOffset = 0;
-
-		THandle<FBuffer> mDst = {};
-		vk::DeviceSize mDstOffset = 0;
-
-		vk::DeviceSize mSize = 0;
+		THandle<Texture> textureHandle;
+		glm::vec4 color = ELinearColor::kBlack;
+		VkImageLayout layout = VK_IMAGE_LAYOUT_GENERAL;
 	};
 
-	struct FDrawIndirectParams
+	struct BlitImageParams
 	{
-		THandle<FBuffer> mBuffer = {};
-		FDeviceSize mOffset = 0;
+		THandle<Texture> src = {};
+		FRect2DInt srcRect = {};
+		THandle<Texture> dst = {};
+		FRect2DInt dstRect = {};
+		EFilter filter = EFilter::Linear;
+	};
+
+	struct CopyBufferParams
+	{
+		THandle<Buffer> mSrc = {};
+		DeviceSize mSrcOffset = 0;
+
+		THandle<Buffer> mDst = {};
+		DeviceSize mDstOffset = 0;
+
+		DeviceSize mSize = 0;
+	};
+
+	struct DrawIndirectParams
+	{
+		THandle<Buffer> mBuffer = {};
+		DeviceSize mOffset = 0;
 		u32 mDrawCount = 0;
 		u32 mStride = 0;
 	};
 
-	struct FDrawIndirectCountParams
+	struct DrawIndirectCountParams
 	{
-		THandle<FBuffer> mBuffer = {};
-		FDeviceSize mOffset = 0;
-		THandle<FBuffer> mCountBuffer = {};
-		FDeviceSize mCountOffset = 0;
+		THandle<Buffer> mBuffer = {};
+		DeviceSize mOffset = 0;
+		THandle<Buffer> mCountBuffer = {};
+		DeviceSize mCountOffset = 0;
 		u32 mMaxDrawCount = 0;
 		u32 mStride = 0;
 	};
 
-	struct FBuildTLASParams
+	struct BuildTLASParams
 	{
-		THandle<FTLAS> mTLAS;
-		THandle<FBuffer> mInstanceDataBuffer;
-		THandle<FBuffer> mScratchBuffer;
+		THandle<TLAS> mTLAS;
+		THandle<Buffer> mInstanceDataBuffer;
+		THandle<Buffer> mScratchBuffer;
 	};
 
-	class FCommandBuffer
+	struct CommandBuffer
 	{
-	public:
-		void TransitionImage(THandle<FTexture> textureHandle, vk::ImageLayout oldLayout, vk::ImageLayout newLayout);
-		void PipelineBarrier(const vk::DependencyInfo& dependencyInfo);
+	   /* Data */
+		GPUDevice* mGpu = nullptr;
+		VkCommandBuffer mVkCommandBuffer = nullptr;
+		THandle<Pipeline> mCurrentPipeline = {};
+		FName mName = {};
+		bool mbRecording = false;
 
-	public:
-		void BufferBarrier(
-			THandle<FBuffer> bufferHandle,
-			vk::AccessFlags2 srcAccessMask,
-			vk::PipelineStageFlags2 srcStageMask,
-			vk::AccessFlags2 dstAccessMask,
-			vk::PipelineStageFlags2 dstStageMask,
-			vk::DeviceSize offset = 0,
-			vk::DeviceSize size = vk::WholeSize
-		);
+	   /* Public API */
+		void ClearImage(const ClearImageParams& params);
+		void BlitImage(const BlitImageParams& params);
 
-		void ClearImage(THandle<FTexture> textureHandle, glm::vec4 color = ELinearColor::kBlack, vk::ImageLayout layout = vk::ImageLayout::eGeneral);
-		void BlitImage(THandle<FTexture> src, FRect2DInt srcRect, THandle<FTexture> dst, FRect2DInt dstRect, EFilter filter = EFilter::Linear);
+		void CopyBuffer(THandle<Buffer> src, THandle<Buffer> dst, DeviceSize size);
+		void CopyBuffer(const CopyBufferParams& copyBufferInfo);
+		void CopyBufferToTexture(THandle<Buffer> src, THandle<Texture> dst, u32 mipIndex, DeviceSize bufferOffset = 0);
+		void FillBuffer(THandle<Buffer> dst, DeviceSize offset, DeviceSize size, u32 value);
 
-		void CopyBuffer(THandle<FBuffer> src, THandle<FBuffer> dst, FDeviceSize size);
-		void CopyBuffer(const FCopyBufferParams& copyBufferInfo);
-		void CopyBufferToTexture(THandle<FBuffer> src, THandle<FTexture> dst, u32 mipIndex, FDeviceSize bufferOffset = 0);
-		void FillBuffer(THandle<FBuffer> dst, FDeviceSize offset, FDeviceSize size, u32 value);
-
-		void BindDescriptorSet(THandle<FDescriptorSet> descriptorSetHandle, u32 setIndex = 0);
-		void BindPipeline(THandle<FPipeline> pipelineHandle);
-		void BindIndexBuffer(THandle<FBuffer> indexBuffer);
+		void BindPipeline(THandle<Pipeline> pipelineHandle);
+		void BindIndexBuffer(THandle<Buffer> indexBuffer);
 
 		void Dispatch(const glm::uint3& groupCount);
 
-		void BeginRendering(const FRenderingAttachments& renderingAttachments);
+		void BeginRendering(const RenderingAttachments& renderingAttachments);
 		void EndRendering();
 
 		void SetViewport(const FViewport& viewport);
@@ -151,123 +121,28 @@ namespace Turbo
 
 		void Draw(u32 vertexCount, u32 instanceCount = 1, u32 firstVertex = 0, u32 firstInstance = 0);
 		void DrawIndexed(u32 indexCount, u32 instanceCount = 1, u32 firstIndex = 0, i32 vertexOffset = 0, u32 firstInstance = 0);
-		void DrawIndirect(const FDrawIndirectParams& params);
-		void DrawIndirectCount(const FDrawIndirectCountParams& params);
+		void DrawIndirect(const DrawIndirectParams& params);
+		void DrawIndirectCount(const DrawIndirectCountParams& params);
 
-		template<PushConstant PushConstantsType>
-		void PushConstants(PushConstantsType pushConstants) { PushConstants_Internal(&pushConstants, sizeof(PushConstantsType)); }
+		void PushConstants(const void* pushConstants, u32 size);
 
-		void BuildTLAS(const FBuildTLASParams& buildTLASParams);
+		void BuildTLAS(const BuildTLASParams& buildTLASParams);
+
+		// NOTE(SS): Temp internal methods.
+		void TransitionTexture(THandle<Texture> texture, VkImageLayout srcLayout, VkImageLayout dstLayout);
+		void BindDescriptorSet(VkDescriptorSet vkDescriptorSet, u32 setIndex = 0);
 
 #if WITH_DEBUG_RENDERING_FEATURES
-		void BeginDebugUtilsLabel(const std::string_view& label, glm::float4 color = ELinearColor::kWhite);
+		void BeginDebugUtilsLabel(const char* label, glm::float4 color = ELinearColor::kWhite);
 		void EndDebugUtilsLabel();
 #endif // WITH_DEBUG_RENDERING_FEATURES
-	public:
-		vk::CommandBuffer GetVkCommandBuffer() const { return mVkCommandBuffer; }
-		GPUDevice* GetGPUDevice() const { return mGpu; }
 
-	private:
+		/* Internal */
 		void Begin();
 		void End();
-
 		void Reset();
 
-		vk::CommandBufferSubmitInfo CreateSubmitInfo() const;
-
-		void PushConstants_Internal(void* pushConstants, u32 size);
-
-	private:
-		GPUDevice* mGpu;
-		vk::CommandBuffer mVkCommandBuffer = nullptr;
-
-		std::array<THandle<FDescriptorSet>, kMaxDescriptorSets> mBoundDescriptorSets;
-		THandle<FPipeline> mCurrentPipeline = {};
-
-		bool mbRecording = false;
-
-	public:
-		friend class GPUDevice;
+		VkCommandBufferSubmitInfo CreateSubmitInfo() const;
 	};
 
-	constexpr vk::AttachmentLoadOp ToVkLoadOp(ELoadOp loadOp)
-	{
-		switch (loadOp)
-		{
-		case ELoadOp::Load:
-			return vk::AttachmentLoadOp::eLoad;
-		case ELoadOp::Clear:
-			return vk::AttachmentLoadOp::eClear;
-		case ELoadOp::DontCare:
-			return vk::AttachmentLoadOp::eDontCare;
-		InvalidDefaultCase;
-		}
-
-		return vk::AttachmentLoadOp::eNone;
-	}
-
-	constexpr vk::AttachmentStoreOp ToVkStoreOp(EStoreOp storeOp)
-	{
-		switch (storeOp)
-		{
-		case EStoreOp::Store:
-			return vk::AttachmentStoreOp::eStore;
-		case EStoreOp::DontCare:
-			return vk::AttachmentStoreOp::eDontCare;
-		InvalidDefaultCase;
-		}
-
-		return vk::AttachmentStoreOp::eNone;
-	}
-
-	constexpr vk::ClearValue ToVkColorClearValue(EClearColor clearColor)
-	{
-		switch (clearColor)
-		{
-		case EClearColor::TransparentBlack:
-			return vk::ClearValue{{0.f, 0.f, 0.f, 0.f}};
-		case EClearColor::OpaqueBlack:
-			return vk::ClearValue{{0.f, 0.f, 0.f, 1.f}};
-		case EClearColor::TransparentWhite:
-			return vk::ClearValue{{1.f, 1.f, 1.f, 0.f}};
-		case EClearColor::OpaqueWhite:
-			return vk::ClearValue{{1.f, 1.f, 1.f, 1.f}};
-		InvalidDefaultCase;
-		}
-
-		return {};
-	}
-
-	constexpr vk::ClearValue ToVkDepthClearValue(EClearColor clearColor)
-	{
-		switch (clearColor)
-		{
-		case EClearColor::Zero:
-			return vk::ClearValue{0.f};
-		case EClearColor::One:
-			return vk::ClearValue{1.f};
-		InvalidDefaultCase;
-		}
-
-		return {};
-	}
-
-	constexpr vk::ResolveModeFlagBits ToVkResolveMode(EResolveMode mode)
-	{
-		switch (mode) {
-		case EResolveMode::None:
-			return vk::ResolveModeFlagBits::eNone;
-		case EResolveMode::SampleZero:
-			return vk::ResolveModeFlagBits::eSampleZero;
-		case EResolveMode::Average:
-			return vk::ResolveModeFlagBits::eAverage;
-		case EResolveMode::Min:
-			return vk::ResolveModeFlagBits::eMin;
-		case EResolveMode::Max:
-			return vk::ResolveModeFlagBits::eMax;
-		InvalidDefaultCase;
-		}
-
-		return vk::ResolveModeFlagBits::eNone;
-	}
 } // Turbo

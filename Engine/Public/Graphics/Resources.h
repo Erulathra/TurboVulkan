@@ -1,17 +1,14 @@
 #pragma once
 
 #include "Core/DataStructures/Handle.h"
-#include "DestoryQueue.h"
 #include "Enums.h"
 #include "Graphics/GraphicsCore.h"
 
-#define DESTROYER_BODY()				\
-	public:								\
-		friend class GPUDevice;
-
 namespace Turbo
 {
-	struct FPipelineBuilder;
+	struct PipelineBuilder;
+
+	constexpr u32 kNilBinding = 0;
 
 	enum class EResourceType : u8
 	{
@@ -31,249 +28,124 @@ namespace Turbo
 		constexpr u32 kTLAS = 3;
 	}
 
-	struct FBindlessResourceUpdateRequest
+	struct BindlessResourceUpdateRequest
 	{
 		EResourceType mType = EResourceType::None;
-		u32 mBindingIndex = std::numeric_limits<u32>::max();
+		u32 mBindingIndex = kNilBinding;
 		FHandle mHandle = FHandle();
 	};
 
 	/* Vulkan object abstractions */
-
-	struct FBuffer
+	struct Buffer
 	{
-		vk::Buffer mVkBuffer = nullptr;
+		VkBuffer mVkBuffer = nullptr;
 
-		FDeviceSize mDeviceSize = {};
-		FDeviceAddress mDeviceAddress = {};
+		DeviceSize mDeviceSize = {};
+		DeviceAddress mDeviceAddress = {};
 		ByteType* mMappedAddress = nullptr;
 
-		vma::Allocation mAllocation = nullptr;
-		EBufferFlags mBufferFlags = EBufferFlags::None;
+		VmaAllocation mAllocation = nullptr;
+		u8 mBufferFlags = EBufferFlags::None;
 
-		THandle<FBuffer> mHandle = {};
+		THandle<Buffer> mHandle = {};
 		FName mName;
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
 		explicit constexpr operator bool() const {return IsValid();}
 	};
 
-	class FBufferDestroyer : IDestroyer
+	struct Sampler
 	{
-		DESTROYER_BODY()
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
+		VkSampler mVkSampler = nullptr;
 
-	private:
-		vk::Buffer mVkBuffer = nullptr;
-		vma::Allocation mAllocation = nullptr;
-		THandle<FBuffer> mHandle;
-	};
+		EFilter mMinFilter = EFilter::Nearest;
+		EFilter mMagFilter = EFilter::Nearest;
+		EMipFilter mMipFilter = EMipFilter::Nearest;
 
-	struct FSampler
-	{
-		vk::Sampler mVkSampler = nullptr;
+		ESamplerAddressMode mAddressMode = ESamplerAddressMode::Repeat;
 
-		vk::Filter mMinFilter = vk::Filter::eNearest;
-		vk::Filter mMagFilter = vk::Filter::eNearest;
-		vk::SamplerMipmapMode mMipFilter = vk::SamplerMipmapMode::eNearest;
-
-		vk::SamplerAddressMode mAddressModeU = vk::SamplerAddressMode::eRepeat;
-		vk::SamplerAddressMode mAddressModeV = vk::SamplerAddressMode::eRepeat;
-		vk::SamplerAddressMode mAddressModeW = vk::SamplerAddressMode::eRepeat;
-
-		THandle<FSampler> mHandle;
+		THandle<Sampler> mHandle;
 		FName mName = {};
-
-		u32 _PAD;
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
 		explicit constexpr operator bool() const {return IsValid();}
 	};
 
-	class FSamplerDestroyer : IDestroyer
+	struct Texture
 	{
-		DESTROYER_BODY()
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
+		VkImage mVkImage = nullptr;
+		VkImageView mVkImageView = nullptr;
+		VmaAllocation mAllocation = nullptr;
 
-	private:
-		vk::Sampler mVkSampler;
-		THandle<FSampler> mHandle;
-	};
+		ETextureFlags::Type mFlags = ETextureFlags::None;
 
-	struct FTexture
-	{
-		vk::Image mVkImage = nullptr;
-		vk::ImageView mVkImageView = nullptr;
-		vma::Allocation mImageAllocation = nullptr;
-		u32 mBindIndex = std::numeric_limits<u32>::max();
-
-		ETextureFlags mFlags = ETextureFlags::Invalid;
-
-		vk::Format mFormat = vk::Format::eUndefined;
+		// TODO(SS): Replace with Turbo Variant
+		VkFormat mFormat = VK_FORMAT_UNDEFINED;
 
 		u16 mWidth = 1;
 		u16 mHeight = 1;
 		u16 mDepth = 1;
 		u8 mNumMips = 1;
 
-		THandle<FTexture> mHandle = {};
+		THandle<Texture> mHandle = {};
 		FName mName = {};
 
 		[[nodiscard]] glm::int2 GetSize2D() const { return glm::ivec2{mWidth, mHeight}; }
-		[[nodiscard]] glm::int3 GetSize() const { return glm::ivec3{mWidth, mHeight, mDepth}; }
-		[[nodiscard]] vk::Format GetFormat() const { return mFormat; }
+		[[nodiscard]] glm::int3 GetSize3D() const { return glm::ivec3{mWidth, mHeight, mDepth}; }
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
 		explicit constexpr operator bool() const {return IsValid();}
 	};
 
-	class FTextureDestroyer : public IDestroyer
+	struct ShaderState
 	{
-		DESTROYER_BODY()
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
-
-	private:
-		vk::Image mImage = nullptr;
-		vk::ImageView mImageView = nullptr;
-		vma::Allocation mImageAllocation = nullptr;
-		THandle<FTexture> mHandle = {};
-	};
-
-	struct FShaderState
-	{
-		std::array<vk::PipelineShaderStageCreateInfo, kMaxShaderStages> mShaderStageCrateInfo;
-
+	   VkPipelineShaderStageCreateInfo mShaderStageCrateInfo[kMaxShaderStages];
 		u32 mNumActiveShaders = 0;
+
 		bool mbGraphicsPipeline = true;
 
-		THandle<FShaderState> mHandle;
+		THandle<ShaderState> mHandle;
 		FName mName;
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
 		explicit constexpr operator bool() const {return IsValid();}
 	};
 
-	class FShaderStateDestroyer : public IDestroyer
+	struct Binding
 	{
-		DESTROYER_BODY()
-
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
-
-	private:
-		std::array<vk::ShaderModule, kMaxShaderStages> mModules;
-		u32 mNumActiveShaders = 0;
-
-		THandle<FShaderState> mHandle;
-	};
-
-	struct FBinding
-	{
-		vk::DescriptorType mType = {};
+		VkDescriptorType mType = VK_DESCRIPTOR_TYPE_SAMPLER;
 		u16 mIndex = 0;
 		u16 mCount = 0;
-		vk::DescriptorBindingFlags mFlags = {};
+		VkDescriptorBindingFlags mFlags = 0;
 
 		FName mName;
 	};
 
-	struct FDescriptorSetLayout
+	struct DescriptorSetLayout
 	{
-		vk::DescriptorSetLayout mVkLayout = nullptr;
+		VkDescriptorSetLayout mVkLayout = nullptr;
 
-		u16 mNumBindings = 0;
-		u16 mSetIndex = 0;
-
-		THandle<FDescriptorSetLayout> mHandle = {};
+		THandle<DescriptorSetLayout> mHandle = {};
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
 		explicit constexpr operator bool() const {return IsValid();}
 	};
 
-	struct FDescriptorPool;
-
-	struct FDescriptorSet
+	struct Pipeline
 	{
-		vk::DescriptorSet mVkDescriptorSet = nullptr;
+		VkPipeline mVkPipeline = nullptr;
+		VkPipelineLayout mVkLayout = nullptr;
 
-		THandle<FDescriptorSet> mHandle;
+		VkPipelineBindPoint mVkBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+
+		THandle<ShaderState> mShaderState = {};
+		PipelineBuilder* mPipelineBuilder = nullptr; // NOTE(SS): Allows to recompile pipeline at runtime. Replace with handle?
+
+		THandle<Pipeline> mHandle;
 		FName mName;
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
 		explicit constexpr operator bool() const {return IsValid();}
-	};
-
-	struct FDescriptorPool
-	{
-		[[nodiscard]] vk::DescriptorPool GetDescriptorPool() const { return mVkDescriptorPool; }
-
-		vk::DescriptorPool mVkDescriptorPool;
-		std::vector<THandle<FDescriptorSet>> mDescriptorSets;
-
-		THandle<FDescriptorPool> mHandle;
-		FName mName;
-
-		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
-	};
-
-	class FDescriptorSetLayoutDestroyer : public IDestroyer
-	{
-		DESTROYER_BODY()
-
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
-
-	private:
-		vk::DescriptorSetLayout mVkLayout = nullptr;
-		THandle<FDescriptorSetLayout> mHandle = {};
-	};
-
-	class FDescriptorPoolDestroyer : public IDestroyer
-	{
-		DESTROYER_BODY()
-
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
-
-	private:
-		vk::DescriptorPool mVkDescriptorPool;
-		THandle<FDescriptorPool> mhandle;
-	};
-
-	struct FPipeline
-	{
-		vk::Pipeline mVkPipeline = nullptr;
-		vk::PipelineLayout mVkLayout = nullptr;
-
-		vk::PipelineBindPoint mVkBindPoint = {};
-
-		THandle<FShaderState> mShaderState = {};
-		FPipelineBuilder* mPipelineBuilder = nullptr; // Allows to recompile pipeline at runtime. Replace with handle?
-
-		bool mbGraphicsPipeline = true;
-
-		THandle<FPipeline> mHandle;
-		FName mName;
-
-		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
-	};
-
-	class FPipelineDestroyer : IDestroyer
-	{
-		DESTROYER_BODY()
-
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
-
-	private:
-		vk::Pipeline mPipeline = nullptr;
-		vk::PipelineLayout mLayout = nullptr;
-		THandle<FPipeline> mHandle = {};
 	};
 
 	enum class EAccelerationStructureType
@@ -282,43 +154,29 @@ namespace Turbo
 		TLAS
 	};
 
-	struct FAccelerationStructure
+	struct AccelerationStructure
 	{
-		vk::AccelerationStructureKHR mVkAccelerationStructure;
-		FDeviceAddress mDeviceAddress;
-		THandle<FBuffer> mBuffer;
+		VkAccelerationStructureKHR mVkAccelerationStructure = nullptr;
+		DeviceAddress mDeviceAddress = 0;
+		THandle<Buffer> mBuffer = {};
 		EAccelerationStructureType mType = EAccelerationStructureType::BLAS;
 
-		FHandle mHandle;
+		FHandle mHandle = {};
 		FName mName = {};
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
 		explicit constexpr operator bool() const {return IsValid();}
 	};
 
-	struct FBLAS : FAccelerationStructure
+	struct BLAS : AccelerationStructure
 	{
 	};
-	static_assert(sizeof(FBLAS) == sizeof(FAccelerationStructure));
+	static_assert(sizeof(BLAS) == sizeof(AccelerationStructure));
 
-	struct FTLAS : FAccelerationStructure
+	struct TLAS : AccelerationStructure
 	{
 	};
-	static_assert(sizeof(FTLAS) == sizeof(FAccelerationStructure));
-
-	class FAccelerationStructureDestroyer : IDestroyer
-	{
-		DESTROYER_BODY()
-
-	public:
-		virtual void Destroy(GPUDevice& GPUDevice) override;
-
-	protected:
-		vk::AccelerationStructureKHR mAccelerationStructure;
-		THandle<FBuffer> mBuffer;
-		FHandle mHandle;
-		EAccelerationStructureType mType;
-	};
+	static_assert(sizeof(TLAS) == sizeof(AccelerationStructure));
 
 	/** Vulkan object abstractions end */
 

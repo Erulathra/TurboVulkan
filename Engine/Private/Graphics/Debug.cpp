@@ -9,20 +9,20 @@
 namespace Turbo
 {
 #if WITH_DEBUG_RENDERING_FEATURES
-	FScopedLabelRegion::FScopedLabelRegion(FCommandBuffer& commandBuffer, FName label, glm::float4 color)
+	FScopedLabelRegion::FScopedLabelRegion(CommandBuffer& commandBuffer, const char* label, glm::float4 color)
 		: mCommandBuffer(&commandBuffer)
 	{
-		TURBO_CHECK(mCommandBuffer && mCommandBuffer->GetGPUDevice())
-		commandBuffer.BeginDebugUtilsLabel(label.ToCString(), color);
+		TURBO_CHECK(mCommandBuffer && mCommandBuffer->mGpu)
+		commandBuffer.BeginDebugUtilsLabel(label, color);
 
 #if WITH_PROFILER
 		mGPUZone = new tracy::VkCtxScope(
-			commandBuffer.GetGPUDevice()->GetTraceGpuCtx(),
+			commandBuffer.mGpu->mTraceGpuCtx,
 			0,
 			StringUtils::kEmptyCString, 0,
 			StringUtils::kEmptyCString, 0,
-			label.ToCString(), std::strlen(label.ToCString()),
-			commandBuffer.GetVkCommandBuffer(),
+			label, std::strlen(label),
+			commandBuffer.mVkCommandBuffer,
 			true
 		);
 
@@ -30,7 +30,7 @@ namespace Turbo
 			0,
 			StringUtils::kEmptyCString, 0,
 			StringUtils::kEmptyCString, 0,
-			label.ToCString(), std::strlen(label.ToCString()),
+			label, std::strlen(label),
 			TRACY_CALLSTACK,
 			true
 			);
@@ -66,7 +66,7 @@ namespace Turbo
 			static FName passName = FName("BeginRenderCapture");
 			auto pass = graphBuilder.AddPass(passName, EPassType::Compute);
 			pass->mExecutePass.BindLambda(
-				[](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+				[](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 				{
 					entt::locator<IFrameDebuggerAPI>::value().BeginCapture(gpu, nullptr);
 				}
@@ -81,7 +81,7 @@ namespace Turbo
 			static FName passName = FName("EndRenderCapture");
 			FRGPassInitializer pass = mGraphBuilder->AddPass(passName, EPassType::Compute);
 			pass->mExecutePass.BindLambda(
-				[](GPUDevice* gpu, FCommandBuffer& cmd, FRenderResources& resources)
+				[](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
 				{
 					entt::locator<IFrameDebuggerAPI>::value().EndCapture(gpu, nullptr);
 				}

@@ -5,19 +5,19 @@ namespace Turbo
 	struct RenderGraph;
 	class Window;
 	class GPUDevice;
-	class FCommandBuffer;
+	class CommandBuffer;
 
 #if WITH_DEBUG_RENDERING_FEATURES
 
 	class FScopedLabelRegion final
 	{
 	public:
-		FScopedLabelRegion(FCommandBuffer& commandBuffer, FName label, glm::float4 color = glm::float4(1.f));
+		FScopedLabelRegion(CommandBuffer& commandBuffer, const char* label, glm::float4 color = glm::float4(1.f));
 		~FScopedLabelRegion();
 
 		DELETE_COPY(FScopedLabelRegion)
 	private:
-		FCommandBuffer* mCommandBuffer = nullptr;
+		CommandBuffer* mCommandBuffer = nullptr;
 #if WITH_PROFILER
 		tracy::VkCtxScope* mGPUZone = nullptr;
 		tracy::ScopedZone* mCPUZone = nullptr;

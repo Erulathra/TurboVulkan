@@ -1,432 +1,196 @@
 #pragma once
 
 #include "CommonTypeDefs.h"
-#include "Graphics/CommandBuffer.h"
+#include "Core/DataStructures/ArrayView.h"
+#include "Core/DataStructures/Stack.h"
 #include "Resources.h"
 #include "Graphics/GraphicsCore.h"
 #include "Graphics/Enums.h"
-#include "Graphics/VulkanHelpers.h"
+
+#include "volk.h"
 
 namespace Turbo
 {
-	class Window;
-
-	struct FBufferBuilder
+	struct BufferBuilder
 	{
-		static FBufferBuilder CreateStagingBuffer(const void* data, u32 size);
-		static FBufferBuilder CreateStagingBuffer(u32 size);
-		static FBufferBuilder CreateStagingBuffer(std::span<ByteType> data);
-		static FBufferBuilder CreateScratchBuffer(u32 size);
-
-		FBufferBuilder& Reset() { mSize = 0; mInitialData = nullptr; return *this; }
-		FBufferBuilder& Init(EBufferFlags bufferFlags, size_t size)
-		{
-			mBufferFlags = bufferFlags;
-			mSize = size;
-			return *this;
-		}
-		FBufferBuilder& SetData(const void* data) { mInitialData = data; return *this; }
-		FBufferBuilder& SetName(FName name) { mName = name; return *this; }
-
-	public:
-		EBufferFlags mBufferFlags = EBufferFlags::None;
-		size_t mSize = 0;
-
+	   /* Data */
+		u8 mBufferFlags = EBufferFlags::None;
+		DeviceSize mSize = 0;
 		const void* mInitialData = nullptr;
+		FName mName = {};
+
+      /* Constructors */
+		static BufferBuilder CreateStagingBuffer(const void* data, u32 size);
+		static BufferBuilder CreateStagingBuffer(u32 size);
+		static BufferBuilder CreateStagingBuffer(TArrayView<ByteType> data);
+		static BufferBuilder CreateScratchBuffer(u32 size);
+	};
+
+	struct TextureBuilder
+	{
+	   /* Data */
+   	u16 mWidth = 1;
+   	u16 mHeight = 1;
+   	u16 mDepth = 1;
+   	u8 mNumMips = 1;
+   	ETextureFlags::Type mFlags = ETextureFlags::None;
+
+   	VkFormat mFormat = VK_FORMAT_UNDEFINED;
+   	ETextureType mType = ETextureType::Texture2D;
+
+   	FName mName;
+
+      /* Constructors */
+      static TextureBuilder Create2D(glm::uint2 size, VkFormat format, FName name, ETextureFlags::Type flags = ETextureFlags::Default);
+	};
+
+	struct SamplerBuilder
+	{
+	   EFilter mMinFilter = EFilter::Nearest;
+	   EFilter mMagFilter = EFilter::Nearest;
+		EMipFilter mMipFilter = EMipFilter::Nearest;
+
+		ESamplerAddressMode mAddressMode = ESamplerAddressMode::Repeat;
 
 		FName mName;
 	};
 
-	enum class EDummyTextureType
+	struct DescriptorSetLayoutBuilder
 	{
-		Black,
-		White,
-		Normal
+      TStaticStack<Binding, kMaxDescriptorsPerSet> mBindings;
+   	u16 mSetIndex = 0;
+   	VkDescriptorSetLayoutCreateFlags mFlags = 0;
+
+   	FName mName;
 	};
 
-	struct FTextureBuilder
+	struct RasterizationBuilder
 	{
-	public:
-		FTextureBuilder& Init(vk::Format format, ETextureType type, ETextureFlags flags = ETextureFlags::Default)
-			{ mFormat = format; mType = type; mFlags = flags;  return *this; }
-		FTextureBuilder& SetSize(glm::uint3 size) { mWidth = size.x; mHeight = size.y; mDepth = size.z; return *this; }
-		FTextureBuilder& SetNumSamples(EMSAASamples numSamples) { mNumSamples = numSamples; return *this; }
-		FTextureBuilder& SetNumMips(u8 numMips) { mNumMips = numMips; return *this; }
-		FTextureBuilder& SetBindTexture(bool bBindTexture) { mbBindTexture = bBindTexture; return *this; }
-
-		FTextureBuilder& SetName(FName name) { mName = name; return *this; }
-
-	public:
-		u16 mWidth = 1;
-		u16 mHeight = 1;
-		u16 mDepth = 1;
-		u8 mNumMips = 1;
-		ETextureFlags mFlags = ETextureFlags::Invalid;
-
-		vk::Format mFormat = vk::Format::eUndefined;
-		ETextureType mType = ETextureType::Texture2D;
-
-		EMSAASamples mNumSamples = EMSAASamples::One;
-
-		bool mbBindTexture = true;
-
-		FName mName;
+		VkCullModeFlags mCullMode = VK_CULL_MODE_BACK_BIT;
+		VkPolygonMode mPolygonMode = VK_POLYGON_MODE_FILL;
+		VkFrontFace mFrontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
 	};
 
-	struct FSamplerBuilder
+	struct DepthStencilBuilder
 	{
-	public:
-		FSamplerBuilder& SetMinMagFilter(vk::Filter min, vk::Filter mag) { mMinFilter = min; mMagFilter = mag; return *this; }
-		FSamplerBuilder& SetMipFilter(vk::SamplerMipmapMode filter) { mMipFilter = filter; return *this; }
-
-		FSamplerBuilder& SetAddressU(vk::SamplerAddressMode u) { mAddressModeU = u; return *this; }
-		FSamplerBuilder& SetAddressUV(vk::SamplerAddressMode u, vk::SamplerAddressMode v) { mAddressModeU = u; mAddressModeV = v; return *this; }
-		FSamplerBuilder& SetAddressUVW(vk::SamplerAddressMode u, vk::SamplerAddressMode v, vk::SamplerAddressMode w)
-			{ mAddressModeU = u; mAddressModeV = v; mAddressModeV = w; return *this; }
-		FSamplerBuilder& SetAddress(vk::SamplerAddressMode mode)
-			{ mAddressModeU = mode; mAddressModeV = mode; mAddressModeV = mode; return *this; }
-
-		FSamplerBuilder& SetName(FName name) { mName = name; return *this; }
-
-	public:
-		vk::Filter mMinFilter = vk::Filter::eNearest;
-		vk::Filter mMagFilter = vk::Filter::eNearest;
-		vk::SamplerMipmapMode mMipFilter = vk::SamplerMipmapMode::eNearest;
-
-		vk::SamplerAddressMode mAddressModeU = vk::SamplerAddressMode::eRepeat;
-		vk::SamplerAddressMode mAddressModeV = vk::SamplerAddressMode::eRepeat;
-		vk::SamplerAddressMode mAddressModeW = vk::SamplerAddressMode::eRepeat;
-
-		FName mName;
-	};
-
-	struct FDescriptorPoolBuilder
-	{
-	public:
-		FDescriptorPoolBuilder();
-		FDescriptorPoolBuilder& Reset();
-		FDescriptorPoolBuilder& SetPoolRatio(vk::DescriptorType type, fp32 ratio);
-
-		FDescriptorPoolBuilder& SetFlags(vk::DescriptorPoolCreateFlags flags) {mFlags = flags; return *this;}
-		FDescriptorPoolBuilder& SetMaxSets(u32 maxSets) { mMaxSets = maxSets; return *this; }
-		FDescriptorPoolBuilder& SetName(FName name) { mName = name; return *this; }
-
-	public:
-		std::unordered_map<vk::DescriptorType, fp32 /** Ratio **/> mPoolSizes = {};
-		u32 mMaxSets = 0;
-
-		vk::DescriptorPoolCreateFlags mFlags;
-
-		FName mName;
-	};
-
-	struct FDescriptorSetLayoutBuilder
-	{
-	public:
-		FDescriptorSetLayoutBuilder& Reset() { *this = {}; return *this; }
-		FDescriptorSetLayoutBuilder& AddBinding(vk::DescriptorType type, u16 start, u16 count, vk::DescriptorBindingFlags flags = {}, FName name = FName())
-		{
-			TURBO_CHECK_MSG(count > 0, "Binding count must be greater than 0.")
-
-			mBindings[mNumBindings] = {type, start, count, flags, name};
-			++mNumBindings;
-
-			return *this;
-		}
-		FDescriptorSetLayoutBuilder& AddBinding(vk::DescriptorType type, u16 id, vk::DescriptorBindingFlags flags = {}, FName name = FName())
-		{
-			return AddBinding(type, id, 1, flags, name);
-		}
-		FDescriptorSetLayoutBuilder& SetIndex(u16 index) { mSetIndex = index; return *this; }
-		FDescriptorSetLayoutBuilder& SetFlags(vk::DescriptorSetLayoutCreateFlags flags) { mFlags = flags; return *this; }
-
-		FDescriptorSetLayoutBuilder& SetName(FName name) { mName = name; return *this; }
-
-	public:
-		std::array<FBinding, kMaxDescriptorsPerSet> mBindings;
-		u16 mNumBindings = 0;
-		u16 mSetIndex = 0;
-		vk::DescriptorSetLayoutCreateFlags mFlags = {};
-
-		FName mName;
-	};
-
-	struct FDescriptorSetBuilder
-	{
-	public:
-		FDescriptorSetBuilder& SetLayout(THandle<FDescriptorSetLayout> layout) { mLayout = layout; return *this; }
-		FDescriptorSetBuilder& SetDescriptorPool(THandle<FDescriptorPool> descriptorPool) { mDescriptorPool = descriptorPool; return *this; }
-
-		FDescriptorSetBuilder& SetName(FName name) { mName = name; return *this; }
-		FDescriptorSetBuilder& SetFlags(vk::DescriptorPoolCreateFlags flags) { mFlags = flags; return *this; }
-
-	public:
-		THandle<FDescriptorSetLayout> mLayout = {};
-		THandle<FDescriptorPool> mDescriptorPool = {};
-
-		vk::DescriptorPoolCreateFlags mFlags;
-
-		FName mName;
-	};
-
-	struct FRasterizationBuilder
-	{
-	public:
-		FRasterizationBuilder& SetCullMode(vk::CullModeFlags cullMode) { mCullMode = cullMode; return *this; }
-		FRasterizationBuilder& SetPolygonMode(vk::CullModeFlags polygonMode) { mCullMode = polygonMode; return *this; }
-		FRasterizationBuilder& SetFrontFace(vk::FrontFace frontFace) { mFrontFace = frontFace; return *this; }
-
-	public:
-		vk::CullModeFlags mCullMode = vk::CullModeFlagBits::eBack;
-		vk::PolygonMode mPolygonMode = vk::PolygonMode::eFill;
-		vk::FrontFace mFrontFace = vk::FrontFace::eCounterClockwise;
-	};
-
-	struct FDepthStencilBuilder
-	{
-	public:
-		FDepthStencilBuilder& SetDepth(bool bTest, bool bWrite, vk::CompareOp compareOperator)
-		{
-			mbEnableDepthTest = bTest;
-			mbEnableWriteDepth = bWrite;
-			mDepthCompareOperator = compareOperator;
-
-			return *this;
-		}
-
-	public:
-		vk::CompareOp mDepthCompareOperator = vk::CompareOp::eGreater;
+		VkCompareOp mDepthCompareOperator = VK_COMPARE_OP_GREATER;
 
 		bool mbEnableDepthTest : 1 = false;
 		bool mbEnableWriteDepth : 1 = false;
 		bool mbEnableStencil : 1 = false;
-		u8 mPadding : 5 = 0;
 	};
 
-	struct FBlendState
+	struct BlendState
 	{
 	public:
-		FBlendState& Init(vk::BlendFactor source, vk::BlendFactor destination, vk::BlendOp blendOperator)
-		{
-			InitColor(source, destination, blendOperator);
-			InitAlpha(source, destination, blendOperator);
+		VkBlendFactor mSrcColorFactor = VK_BLEND_FACTOR_ONE;
+		VkBlendFactor mDstColorFactor = VK_BLEND_FACTOR_ONE;
+		VkBlendOp mColorOperator = VK_BLEND_OP_ADD;
 
-			return *this;
-		}
+		VkBlendFactor mSrcAlphaFactor = VK_BLEND_FACTOR_ONE;
+		VkBlendFactor mDstAlphaFactor = VK_BLEND_FACTOR_ONE;
+		VkBlendOp mAlphaOperator = VK_BLEND_OP_ADD;
 
-		FBlendState& InitColor(vk::BlendFactor source, vk::BlendFactor destination, vk::BlendOp blendOperator)
-		{
-			mbBlendEnabled = true;
-
-			mSourceColorBlendFactor = source;
-			mDestinationColorBlendFactor = destination;
-			mColorBlendOperator = blendOperator;
-
-			return *this;
-		}
-
-		FBlendState& InitAlpha(vk::BlendFactor source, vk::BlendFactor destination, vk::BlendOp blendOperator)
-		{
-			mbBlendEnabled = true;
-
-			mSourceAlphaBlendFactor = source;
-			mDestinationAlphaBlendFactor = destination;
-			mAlphaBlendOperator = blendOperator;
-
-			return *this;
-		}
-
-		FBlendState& SetWriteMask(vk::ColorComponentFlags writeMask) { mColorComponentMask = writeMask; return *this; }
-
-		FBlendState& InitAlphaBlending()
-		{
-			InitColor(vk::BlendFactor::eSrcAlpha, vk::BlendFactor::eOneMinusSrcAlpha, vk::BlendOp::eAdd);
-			InitColor(vk::BlendFactor::eOne, vk::BlendFactor::eZero, vk::BlendOp::eAdd);
-
-			return *this;
-		}
-
-		FBlendState& InitAdditiveBlending()
-		{
-			InitColor(vk::BlendFactor::eSrcAlpha, vk::BlendFactor::eOne, vk::BlendOp::eAdd);
-			InitColor(vk::BlendFactor::eOne, vk::BlendFactor::eZero, vk::BlendOp::eAdd);
-
-			return *this;
-		}
-
-	public:
-		vk::BlendFactor mSourceColorBlendFactor = vk::BlendFactor::eOne;
-		vk::BlendFactor mDestinationColorBlendFactor = vk::BlendFactor::eOne;
-		vk::BlendOp mColorBlendOperator = vk::BlendOp::eAdd;
-
-		vk::BlendFactor mSourceAlphaBlendFactor = vk::BlendFactor::eOne;
-		vk::BlendFactor mDestinationAlphaBlendFactor = vk::BlendFactor::eOne;
-		vk::BlendOp mAlphaBlendOperator = vk::BlendOp::eAdd;
-
-		vk::ColorComponentFlags mColorComponentMask = vk::FlagTraits<vk::ColorComponentFlagBits>::allFlags;
+		VkColorComponentFlags mComponentMask = kRGBABits;
 
 		bool mbBlendEnabled = false;
-	};
-
-	struct FBlendStateBuilder
-	{
-	public:
-		FBlendStateBuilder& Reset() { mActiveStates = 0; return *this; }
-		FBlendState& AddBlendState()
-		{
-			mBlendStates[mActiveStates] = FBlendState();
-			++mActiveStates;
-
-			return mBlendStates[mActiveStates - 1];
-		}
-
-		FBlendStateBuilder& AddNoBlendingState()
-		{
-			AddBlendState();
-			return *this;
-		}
 
 	public:
-		std::array<FBlendState, kMaxColorAttachments> mBlendStates;
-		u32 mActiveStates = 0;
-	};
-
-	struct FShaderStage
-	{
-		std::string mShaderName;
-		vk::ShaderStageFlagBits mStage;
-		std::string mEntryPoint;
-	};
-
-	struct FPipelineRenderingBuilder
-	{
-	public:
-		FPipelineRenderingBuilder& Reset() {mNumColorAttachments = 0; return *this; }
-		FPipelineRenderingBuilder& SetDepthAttachment(vk::Format format) { mDepthAttachmentFormat = format; return *this;}
-		FPipelineRenderingBuilder& AddColorAttachment(vk::Format format)
+		static BlendState CreateNoBlending()
 		{
-			mColorAttachmentFormats[mNumColorAttachments] = format;
-			++mNumColorAttachments;
-
-			return *this;
+			return {};
 		}
 
-	public:
-		std::array<vk::Format, kMaxColorAttachments> mColorAttachmentFormats = {};
-		u32 mNumColorAttachments = 0;
-
-		vk::Format mDepthAttachmentFormat = vk::Format::eUndefined;
-	};
-
-	constexpr ConstString GetShaderEntryPointName(vk::ShaderStageFlagBits stage)
-	{
-		switch (stage)
+		static BlendState CreateAdditiveBlending()
 		{
-		case vk::ShaderStageFlagBits::eVertex:
-			return "vsMain";
-		case vk::ShaderStageFlagBits::eFragment:
-			return "psMain";
-		default:
-			return "main";
-		}
-	}
+		   BlendState result = {};
 
-	struct FShaderStateBuilder
-	{
-	public:
-		FShaderStateBuilder& Reset() { mStagesCount = 0; return *this; }
-		FShaderStateBuilder& AddStage(const std::string_view shaderName, vk::ShaderStageFlagBits stage, std::string_view entryPoint = "")
-		{
-			if (entryPoint.empty())
-			{
-				entryPoint = GetShaderEntryPointName(stage);
-			}
+		   result.mSrcColorFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+		   result.mDstColorFactor = VK_BLEND_FACTOR_ONE;
+			result.mColorOperator = VK_BLEND_OP_ADD;
 
-			mStages[mStagesCount] = {std::string(shaderName), stage, std::string(entryPoint)};
-			++mStagesCount;
-			return *this;
-		}
-		FShaderStateBuilder& SetName(FName name) { mName = name; return *this; }
+         result.mSrcAlphaFactor = VK_BLEND_FACTOR_ONE;
+         result.mDstColorFactor = VK_BLEND_FACTOR_ZERO;
+        	result.mColorOperator = VK_BLEND_OP_ADD;
 
-	public:
-		std::array<FShaderStage, kMaxShaderStages> mStages;
-		u32 mStagesCount = 0;
+         result.mbBlendEnabled = true;
 
-		FName mName;
-	};
-
-	struct FMultisampleStateBuilder
-	{
-		EMSAASamples mSamples : 4 = EMSAASamples::One;
-		bool bSampleShading : 1 = false;
-	};
-
-	struct FPipelineBuilder
-	{
-		FPipelineBuilder& AddDescriptorSetLayout(THandle<FDescriptorSetLayout> handle)
-		{
-			mDescriptorSetLayouts[mNumActiveLayouts++] = handle;
-			return *this;
+			return result;
 		}
 
-		template <PushConstant PushConstantType>
-		FPipelineBuilder& SetPushConstantType() { mPushConstantSize = sizeof(PushConstantType); return *this; }
+		static BlendState CreateAlphaBlending()
+		{
+		   BlendState result = {};
 
-		FPipelineBuilder& SetPrimitiveTopology(vk::PrimitiveTopology primitiveTopology) { mTopology = primitiveTopology; return *this; }
-		FPipelineBuilder& SetName(FName name) { mName = name; return *this; }
+		   result.mSrcColorFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+		   result.mDstColorFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+			result.mColorOperator = VK_BLEND_OP_ADD;
 
-		[[nodiscard]] FName GetName() const { return mName; }
+         result.mSrcAlphaFactor = VK_BLEND_FACTOR_ONE;
+         result.mDstColorFactor = VK_BLEND_FACTOR_ZERO;
+        	result.mColorOperator = VK_BLEND_OP_ADD;
 
-		FRasterizationBuilder mRasterizationBuilder;
-		FDepthStencilBuilder mDepthStencilBuilder;
-		FBlendStateBuilder mBlendStateBuilder;
-		FShaderStateBuilder mShaderStateBuilder;
-		FPipelineRenderingBuilder mPipelineRenderingBuilder;
-		FMultisampleStateBuilder mMultisampleStateBuilder;
+         result.mbBlendEnabled = true;
 
-		std::array<THandle<FDescriptorSetLayout>, kMaxDescriptorSetLayouts> mDescriptorSetLayouts;
-		u32 mNumActiveLayouts = 1; // The 0th set are always bindless resources
+			return result;
+		}
+	};
+
+	struct ShaderStage
+	{
+		FName mShaderName;
+		VkShaderStageFlagBits mStage;
+	};
+
+	struct PipelineRenderingBuilder
+	{
+	   TStaticStack<VkFormat, kMaxColorAttachments> mColorAttachmentFormats;
+   	VkFormat mDepthAttachmentFormat = VK_FORMAT_UNDEFINED;
+	};
+
+	using ShaderStateBuilder = TStaticStack<ShaderStage, kMaxShaderStages>;
+	using BlendStateBuilder = TStaticStack<BlendState, kMaxColorAttachments>;
+
+	struct PipelineBuilder
+	{
+		RasterizationBuilder mRasterizationBuilder;
+		DepthStencilBuilder mDepthStencilBuilder;
+		BlendStateBuilder mBlendStateBuilder;
+      ShaderStateBuilder mShaderStateBuilder;
+		PipelineRenderingBuilder mPipelineRenderingBuilder;
+		VkPrimitiveTopology mTopology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
 		u32 mPushConstantSize = 0;
-
-		vk::PrimitiveTopology mTopology = vk::PrimitiveTopology::eTriangleList;
 
 		FName mName = FName();
 	};
 
-	struct FCommandBufferBuilder
+	struct BLASBuilder
 	{
-		vk::CommandPool mVkCommandPool = nullptr;
-		bool bPrimaryBuffer = true;
-		FName mName = {};
-	};
-
-	struct FBLASBuilder
-	{
-		vk::Format mVertexFormat = vk::Format::eR32G32B32Sfloat;
-		vk::IndexType mIndexType = vk::IndexType::eUint32;
-		THandle<FBuffer> mVertexBuffer = {};
-		THandle<FBuffer> mIndexBuffer = {};
+   	VkFormat mVertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
+		VkIndexType mIndexType = VK_INDEX_TYPE_UINT32;
+		THandle<Buffer> mVertexBuffer = {};
+		THandle<Buffer> mIndexBuffer = {};
 
 		u32 mNumVertices = 0;
 
-		vk::GeometryTypeKHR mGeometryType = vk::GeometryTypeKHR::eTriangles;
-		vk::GeometryFlagsKHR mGeometryFlags = vk::GeometryFlagBitsKHR::eOpaque;
+		VkGeometryTypeKHR mGeometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+		VkGeometryFlagsKHR mGeometryFlags = VK_GEOMETRY_OPAQUE_BIT_KHR;
 
 		FName mName = {};
 	};
 
-	struct FTLASBuilder
+	struct TLASBuilder
 	{
 		u32 mNumInstances = 0;
 		FName mName = {};
 	};
 
-	struct FAccelerationStructureSizeInfo
+	struct AccelerationStructureSizeInfo
 	{
-		FDeviceSize mAccelerationStructureSize;
-		FDeviceSize mBuildScratchSize;
-		FDeviceSize mUpdateScratchSize;
+		DeviceSize mAccelerationStructureSize;
+		DeviceSize mBuildScratchSize;
+		DeviceSize mUpdateScratchSize;
 	};
 }
 

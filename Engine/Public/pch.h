@@ -29,15 +29,6 @@
 #include <set>
 #include <unordered_set>
 
-// Vulkan headers
-#ifndef VULKAN_HPP_ASSERT_ON_RESULT
-#define VULKAN_HPP_ASSERT_ON_RESULT {}
-#endif // ifndef VULKAN_HPP_ASSERT_ON_RESULT
-#include <vulkan/vulkan.hpp>
-
-// VMA
-#include "vk_mem_alloc.hpp"
-
 // GLM
 #include "glm/glm.hpp"
 #include "glm/gtc/matrix_transform.hpp"
@@ -56,7 +47,9 @@
 #include "entt/entt.hpp"
 
 // Internal headers
+#include "Core/Utils/Templates.h"
 #include "CommonTypeDefs.h"
+#include "CommonConstants.h"
 
 #include "Core/Platform.h"
 #include "CommonMacros.h"

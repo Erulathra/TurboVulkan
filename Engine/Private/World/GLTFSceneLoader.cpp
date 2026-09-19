@@ -65,7 +65,7 @@ namespace Turbo
 		FAssetManager& assetManager = entt::locator<FAssetManager>::value();
 
 		// Load Textures
-		std::vector<THandle<FTexture>> loadedTextures;
+		std::vector<THandle<Texture>> loadedTextures;
 		loadedTextures.reserve(gltfAsset->textures.size());
 		for (u32 textureId = 0; textureId < gltfAsset->textures.size(); ++textureId)
 		{
@@ -78,7 +78,7 @@ namespace Turbo
 					const fastgltf::sources::URI& uri = std::get<fastgltf::sources::URI>(gltfImage.data);
 
 					const std::filesystem::path texturePath = baseAssetPath / uri.uri.path();
-					THandle<FTexture> textureHandle = assetManager.LoadTexture(FName(texturePath.string()), {.mOwner = world});
+					THandle<Texture> textureHandle = assetManager.LoadTexture(FName(texturePath.string()), {.mOwner = world});
 					loadedTextures.push_back(textureHandle);
 				}
 			}
@@ -92,7 +92,7 @@ namespace Turbo
 		// Load and submit Materials
 		gpu->ImmediateSubmit(
 			FOnImmediateSubmit::CreateLambda(
-				[&](FCommandBuffer& cmd)
+				[&](CommandBuffer& cmd)
 				{
 					for (const fastgltf::Material& gltfMaterial : gltfAsset->materials)
 					{

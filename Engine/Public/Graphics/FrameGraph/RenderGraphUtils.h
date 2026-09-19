@@ -11,8 +11,8 @@ namespace Turbo
 		void AddFillBufferPass(
 			RenderGraph* renderGraph,
 			FRGResourceHandle srcBuffer,
-			FDeviceSize offset,
-			FDeviceSize size,
+			DeviceSize offset,
+			DeviceSize size,
 			u32 value
 		);
 	};

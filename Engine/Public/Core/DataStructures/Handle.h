@@ -36,7 +36,6 @@ namespace Turbo
 		[[nodiscard]] GenType GetGeneration() const { return mIndexAndGen >> kIndexMaskLength; }
 
 		[[nodiscard]] constexpr bool IsValid() const { return mIndexAndGen != kNilIndex; }
-		constexpr void Reset() { mIndexAndGen = kNilIndex; }
 
 		explicit constexpr operator bool() const { return IsValid(); }
 		constexpr bool operator!() const { return !IsValid(); }
