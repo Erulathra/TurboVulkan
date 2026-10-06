@@ -11,7 +11,7 @@ namespace Turbo
 		MaxValue = Directional,
 		Num
 	};
-	DEFINE_ENUM_OPERATORS(ELightType, u8)
+	DEFINE_ENUM_OPERATORS(ELightType)
 
 	inline const char* ToString(ELightType light)
 	{

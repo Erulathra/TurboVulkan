@@ -1,8 +1,7 @@
 #include "Graphics/GeometryBuffer.h"
 
 #include "Graphics/Enums.h"
-#include "Graphics/GPUDevice.h"
-#include "Graphics/FrameGraph/RenderGraphUtils.h"
+#include "Graphics/RenderGraph//RenderGraphUtils.h"
 
 namespace Turbo
 {
@@ -16,7 +15,7 @@ namespace Turbo
 			.mWidth = static_cast<u16>(resolution.x),
 			.mHeight = static_cast<u16>(resolution.y),
 			.mFormat = kColorFormat,
-			.mFlags = ETextureFlags::RenderTarget,
+			.mFlags = ETextureFlags::RenderTarget | ETextureFlags::SampledImage,
 			.mName = geometryBufferColorName
 		};
 
@@ -24,7 +23,7 @@ namespace Turbo
 			.mWidth = static_cast<u16>(resolution.x),
 			.mHeight = static_cast<u16>(resolution.y),
 			.mFormat = kDepthStencilFormat,
-			.mFlags = ETextureFlags::RenderTarget,
+			.mFlags = ETextureFlags::RenderTarget | ETextureFlags::SampledImage,
 			.mName = geometryBufferDepthName
 		};
 
@@ -32,7 +31,7 @@ namespace Turbo
 			.mWidth = static_cast<u16>(resolution.x),
 			.mHeight = static_cast<u16>(resolution.y),
 			.mFormat = kAfterToneMapFormat,
-			.mFlags = ETextureFlags::StorageImage,
+			.mFlags = ETextureFlags::StorageImage | ETextureFlags::SampledImage,
 			.mName = geometryBufferAfterToneMapName
 		};
 

@@ -73,13 +73,13 @@ namespace Turbo
 
 	template<typename ComponentType, typename ProcessFunction>
 	void LoadComponentBuffer(
-	   GPUDevice* gpu,
+		GPUDevice* gpu,
 		const fastgltf::Asset& meshAsset,
 		const FMeshLoadSettings& meshLoadSettings,
 		THandle<Buffer>& outBuffer,
 		DeviceAddress& outDeviceAddress,
 		std::string_view attributeName,
-		EBufferFlags::Type additionalBufferFlags,
+		EBufferFlags additionalBufferFlags,
 		ProcessFunction processFunction
 		)
 	{
@@ -114,7 +114,7 @@ namespace Turbo
 
 	void FAssetManager::Init(GPUDevice* gpu)
 	{
-	   mGPU = gpu;
+		mGPU = gpu;
 
 		mMeshPointersPool = gpu->CreateBuffer({
 			.mBufferFlags = EBufferFlags::StorageBuffer,
@@ -256,7 +256,7 @@ namespace Turbo
 
 		const FBounds boundingBox = FindBounds(loadedAsset, meshLoadSettings);
 
-		mGPU->ImmediateSubmit(FOnImmediateSubmit::CreateLambda([&](CommandBuffer& cmd)
+		mGPU->ImmediateSubmit([&](CommandBuffer* cmd)
 		{
 			const BufferBuilder stagingBufferBuilder = BufferBuilder::CreateStagingBuffer(
 				nullptr,
@@ -269,7 +269,7 @@ namespace Turbo
 			std::memcpy(stagingBuffer->mMappedAddress + sizeof(FMeshData), &boundingBox, sizeof(FBounds));
 
 			// Update mesh data
-			cmd.CopyBuffer({
+			cmd->CopyBuffer({
 				.mSrc = stagingBufferHandle,
 				.mDst = mMeshPointersPool,
 				.mDstOffset = sizeof(FMeshData) * meshHandle.GetIndex(),
@@ -277,7 +277,7 @@ namespace Turbo
 			});
 
 			// Update bounds
-			cmd.CopyBuffer({
+			cmd->CopyBuffer({
 				.mSrc = stagingBufferHandle,
 				.mSrcOffset = sizeof(FMeshData),
 				.mDst = mBoundsPool,
@@ -286,7 +286,7 @@ namespace Turbo
 			});
 
 			mGPU->DestroyBuffer(stagingBufferHandle);
-		}));
+		});
 
 #if RAY_TRACING_ENABLED
 		TURBO_LOG(LogMeshLoading, Info, "Building BLAS", gltfMesh.name);
@@ -355,7 +355,7 @@ namespace Turbo
 		}
 
 #if RAY_TRACING_ENABLED
-		mGPU->DestroyBLAS(mesh->mBlas);
+		mGPU->DestroyAccelerationStructure(mesh->mBlas);
 #endif // RAY_TRACING_ENABLED
 
 		mAssetCache.erase(mesh->mAssetHash);
@@ -428,7 +428,7 @@ namespace Turbo
 		if (const dds::ReadResult readResult = dds::readImage(reinterpret_cast<u8*>(meshBytes.data()), meshBytes.size(), &image);
 			readResult != dds::ReadResult::Success)
 		{
-			TURBO_LOG(LogTextureLoading, Error, "Error {} during loading {}", magic_enum::enum_name(readResult), path.ToString());
+			TURBO_LOG(LogTextureLoading, Error, "Error {} during loading {}", ((u32)readResult), path.ToString());
 			return result;
 		}
 
@@ -442,7 +442,7 @@ namespace Turbo
 				imageFormat = VK_FORMAT_BC1_RGB_SRGB_BLOCK;
 				break;
 			case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
-   			imageFormat = VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
+				imageFormat = VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
 				break;
 
 			case VK_FORMAT_BC2_UNORM_BLOCK:
@@ -478,7 +478,7 @@ namespace Turbo
 		}
 
 		result = mGPU->CreateTexture({
-		   .mWidth = SafeTrunc<u16>(image.width),
+			.mWidth = SafeTrunc<u16>(image.width),
 			.mHeight = SafeTrunc<u16>(image.height),
 			.mDepth = SafeTrunc<u16>(image.depth),
 			.mNumMips = SafeTrunc<u8>(image.numMips),
@@ -511,23 +511,21 @@ namespace Turbo
 		}
 
 		// copy buffer to image
-		mGPU->ImmediateSubmit(FOnImmediateSubmit::CreateLambda(
-				[&](CommandBuffer& cmd)
-				{
-					cmd.TransitionTexture(result, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+		mGPU->ImmediateSubmit([&](CommandBuffer* cmd)
+		{
+			cmd->TransitionTexture(result, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
-					u32 bufferOffset = 0;
-					for (u32 mipIndex = 0; mipIndex < image.numMips; ++mipIndex)
-					{
-						cmd.CopyBufferToTexture(stagingBuffer, result, mipIndex, bufferOffset);
+			u32 bufferOffset = 0;
+			for (u32 mipIndex = 0; mipIndex < image.numMips; ++mipIndex)
+			{
+				cmd->CopyBufferToTexture(stagingBuffer, result, mipIndex, bufferOffset);
 
-						const u32 numMipBytes = image.mipmaps[mipIndex].size_bytes();
-						bufferOffset += numMipBytes;
-					}
+				const u32 numMipBytes = image.mipmaps[mipIndex].size_bytes();
+				bufferOffset += numMipBytes;
+			}
 
-					cmd.TransitionTexture(result, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
-				})
-		);
+			cmd->TransitionTexture(result, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_READ_ONLY_OPTIMAL);
+		});
 
 		mGPU->DestroyBuffer(stagingBuffer);
 

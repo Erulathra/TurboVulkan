@@ -12,7 +12,7 @@ namespace Turbo
 	class FScopedLabelRegion final
 	{
 	public:
-		FScopedLabelRegion(CommandBuffer& commandBuffer, const char* label, glm::float4 color = glm::float4(1.f));
+		FScopedLabelRegion(CommandBuffer* commandBuffer, const char* label, glm::float4 color = glm::float4(1.f));
 		~FScopedLabelRegion();
 
 		DELETE_COPY(FScopedLabelRegion)

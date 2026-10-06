@@ -1,13 +1,12 @@
-#include "Graphics/FrameGraph/RenderGraph.h"
+#include "Graphics/RenderGraph/RenderGraph.h"
 
 #include "CommonMacros.h"
 #include "Core/DataStructures/Handle.h"
-#include "Core/Utils/StringUtils.h"
 #include "Graphics/CommandBuffer.h"
 #include "Graphics/Debug.h"
 #include "Graphics/Enums.h"
 #include "Graphics/GPUDevice.h"
-#include "Graphics/FrameGraph/RenderGraphHelpers.h"
+#include "Graphics/RenderGraph//RenderGraphHelpers.h"
 #include "Graphics/GraphicsCore.h"
 #include "Graphics/ResourceBuilders.h"
 #include "Graphics/Resources.h"
@@ -129,56 +128,11 @@ namespace Turbo
 		new (this) RenderGraph();
 
 		mGPU = gpu;
-
-		const VkDescriptorPoolSize poolSizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2}};
-		const VkDescriptorPoolCreateInfo poolCreateInfo = {
-			.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-			.pNext = nullptr,
-
-			.maxSets = kMaxDescriptorSets,
-			.poolSizeCount = 1,
-			.pPoolSizes = poolSizes,
-		};
-
-		CHECK_VULKAN(vkCreateDescriptorPool(mGPU->mVkDevice, &poolCreateInfo, nullptr, &mVkDescriptorPool));
-		mGPU->SetResourceName(VK_OBJECT_TYPE_DESCRIPTOR_POOL, (u64)mVkDescriptorPool, "RenderGraphPool");
-
-		mDescriptorSetLayout = mGPU->CreateDescriptorSetLayout({
-		   .mBindings = {
-				{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 0, 1, 0, FName("rgTextureBindingTable")},
-				{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, 1, 0, FName("rgBufferBindingTable")},
-			},
-		   .mName = FName("RenderGraphUniforms"),
-		});
-		TURBO_CHECK(mDescriptorSetLayout)
-
-		const DescriptorSetLayout* setLayout = mGPU->AccessDescriptorSetLayout(mDescriptorSetLayout);
-		TURBO_CHECK(setLayout);
-
-		for (u32 i = 0; i < kMaxFramesInFlight; ++i)
-		{
-   		/* Create descriptor set per frame in flight */
-   		const VkDescriptorSetAllocateInfo allocateInfo = {
-   		   .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-   		   .pNext = nullptr,
-
-   			.descriptorPool = mVkDescriptorPool,
-   			.descriptorSetCount = 1,
-            .pSetLayouts = &setLayout->mVkLayout,
-   		};
-
-         TURBO_CHECK(vkAllocateDescriptorSets(mGPU->mVkDevice, &allocateInfo, &mDescriptorSets[i]))
-
-         char name[32];
-         StringUtils::SPrintf(InitStringView(name), "RenderGraph_%i", i);
-         mGPU->SetResourceName(VK_OBJECT_TYPE_DESCRIPTOR_SET, (u64)mDescriptorSets[i], name);
-		}
 	}
 
 	void RenderGraph::Shutdown(GPUDevice* gpu)
 	{
    	TURBO_LOG(LogRenderGraph, Info, "Destroying RenderGraphBuilder")
-      vkDestroyDescriptorPool(gpu->mVkDevice, mVkDescriptorPool, nullptr);
 	}
 
 	FRGResourceHandle RenderGraph::CreateTexture(const FRGTextureInfo& textureInfo)
@@ -679,7 +633,7 @@ namespace Turbo
 		CompileBufferSynchronization();
 	}
 
-   void RenderGraph::Execute(GPUDevice* gpu, CommandBuffer& cmd)
+   void RenderGraph::Execute(GPUDevice* gpu, CommandBuffer* cmd)
 	{
 		TRACE_ZONE_SCOPED()
 		TURBO_LOG(LogRenderGraph, Display, "Executing render graph");
@@ -807,8 +761,6 @@ namespace Turbo
 				titMappedAddress[textureId] = renderResources.mTextures[textureId].GetIndex();
 			}
 
-			renderResources.mDescriptorSet = mDescriptorSets[gpu->mFrameInFlight];
-
 			// TODO(SS): Replace with Descriptor buffer
 			VkWriteDescriptorSet writeSets[2];
 			Memory::MemZero(writeSets, sizeof(writeSets));
@@ -816,7 +768,7 @@ namespace Turbo
 			VkWriteDescriptorSet& batWrite = writeSets[0];
 			batWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			batWrite.pNext = nullptr;
-			batWrite.dstSet = renderResources.mDescriptorSet;
+			batWrite.dstSet = gpu->mRenderGraphResources.mSets[gpu->mFrameInFlight];
 			batWrite.descriptorCount = 1;
 			batWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			batWrite.dstBinding = 0;
@@ -830,7 +782,7 @@ namespace Turbo
 			VkWriteDescriptorSet& titWrite = writeSets[1];
 			titWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			titWrite.pNext = nullptr;
-			titWrite.dstSet = renderResources.mDescriptorSet;
+			titWrite.dstSet = gpu->mRenderGraphResources.mSets[gpu->mFrameInFlight];
 			titWrite.descriptorCount = 1;
 			titWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			titWrite.dstBinding = 1;
@@ -890,7 +842,7 @@ namespace Turbo
 				.pImageMemoryBarriers = imageBarriers.data(),
 			};
 
-			vkCmdPipelineBarrier2(cmd.mVkCommandBuffer, &dependencyInfo);
+			vkCmdPipelineBarrier2(cmd->mVkCommandBuffer, &dependencyInfo);
 
 			if (pass.mPassType == EPassType::Graphics)
 			{
@@ -950,9 +902,9 @@ namespace Turbo
 				const FRGTextureInfo& textureInfo = mTextures[mainTextureHandle.GetIndex()];
 				const glm::ivec2 outputSize = glm::ivec2(textureInfo.mWidth, textureInfo.mHeight);
 
-				cmd.BeginRendering(renderingAttachments);
-				cmd.SetViewport(FViewport::FromSize(outputSize));
-				cmd.SetScissor(FRect2DInt::FromSize(outputSize));
+				cmd->BeginRendering(renderingAttachments);
+				cmd->SetViewport(FViewport::FromSize(outputSize));
+				cmd->SetScissor(FRect2DInt::FromSize(outputSize));
 
 				TURBO_LOG(LogRenderGraph, Display, "[GraphicsPass] Begin rendering. Viewport: {} Scissors: {}", outputSize, outputSize);
 			}
@@ -965,9 +917,8 @@ namespace Turbo
 			if (pass.mPassType == EPassType::Graphics)
 			{
 				TURBO_LOG(LogRenderGraph, Display, "[GraphicsPass] End rendering.");
-				cmd.EndRendering();
+				cmd->EndRendering();
 			}
-
 		}
 
 		// Destroy resources
@@ -1015,7 +966,7 @@ namespace Turbo
 			.pImageMemoryBarriers = imageBarriers.data(),
 		};
 
-		vkCmdPipelineBarrier2(cmd.mVkCommandBuffer, &dependencyInfo);
+		vkCmdPipelineBarrier2(cmd->mVkCommandBuffer, &dependencyInfo);
 	}
 
 	void RenderGraph::Reset()

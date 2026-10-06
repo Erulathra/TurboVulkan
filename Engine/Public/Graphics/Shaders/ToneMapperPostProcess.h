@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Core/DataStructures/Handle.h"
-#include "Graphics/FrameGraph/RenderGraph.h"
+#include "Graphics/RenderGraph/RenderGraph.h"
 #include "Graphics/GPUDevice.h"
 #include "Graphics/Resources.h"
 

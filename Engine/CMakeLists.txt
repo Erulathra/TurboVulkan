@@ -38,6 +38,8 @@ endif ()
 
 target_link_libraries(${PROJECT_NAME} PRIVATE Vulkan::Headers)
 target_link_libraries(${PROJECT_NAME} PRIVATE volk_headers)
+target_link_libraries(${PROJECT_NAME} PRIVATE vk-bootstrap)
+target_link_libraries(${PROJECT_NAME} PUBLIC GPUOpen::VulkanMemoryAllocator)
 
 target_link_libraries(${PROJECT_NAME} PUBLIC glm::glm)
 target_compile_definitions(${PROJECT_NAME} PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE)
@@ -45,18 +47,12 @@ target_compile_definitions(${PROJECT_NAME} PUBLIC GLM_FORCE_LEFT_HANDED)
 target_compile_definitions(${PROJECT_NAME} PUBLIC GLM_ENABLE_EXPERIMENTAL)
 target_link_libraries(${PROJECT_NAME} PUBLIC SDL3::SDL3)
 
-target_link_libraries(${PROJECT_NAME} PUBLIC magic_enum)
 target_link_libraries(${PROJECT_NAME} PUBLIC fmt::fmt)
 target_link_libraries(${PROJECT_NAME} PUBLIC spdlog::spdlog)
 target_link_libraries(${PROJECT_NAME} PUBLIC turbo_imgui)
 target_link_libraries(${PROJECT_NAME} PUBLIC turbo_imguizmo)
 target_link_libraries(${PROJECT_NAME} PUBLIC fastgltf::fastgltf)
 target_link_libraries(${PROJECT_NAME} PUBLIC STB)
-
-# TODO: Create GPU Interface and make those private
-target_link_libraries(${PROJECT_NAME} PUBLIC GPUOpen::VulkanMemoryAllocator)
-target_link_libraries(${PROJECT_NAME} PUBLIC VulkanMemoryAllocator-Hpp)
-target_link_libraries(${PROJECT_NAME} PUBLIC vk-bootstrap)
 
 target_link_libraries(${PROJECT_NAME} PUBLIC EnTT::EnTT)
 

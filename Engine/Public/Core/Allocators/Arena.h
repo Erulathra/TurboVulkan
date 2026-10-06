@@ -28,6 +28,12 @@ namespace Turbo
            return (ByteType*)mTip - (ByteType*)mAllocation;
 		}
 
+		template<typename T>
+		T* Allocate()
+		{
+		   return (T*)Allocate(sizeof(T));
+		}
+
 		void* Allocate(SizeType size)
 		{
 			TURBO_CHECK(mAllocation != nullptr && mTop != nullptr && mTip != nullptr)
@@ -51,4 +57,5 @@ namespace Turbo
 		void Clear() { mTop = mAllocation; }
 	};
 
+	#define AllocateStaticArena(NAME, SIZE) Arena NAME; u8 _##NAME##Data[(SIZE)]; NAME.Init(_##NAME##Data, (SIZE))
 };

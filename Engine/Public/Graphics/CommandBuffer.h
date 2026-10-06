@@ -85,7 +85,7 @@ namespace Turbo
 
 	struct BuildTLASParams
 	{
-		THandle<TLAS> mTLAS;
+		THandle<AccelerationStructure> mTLAS;
 		THandle<Buffer> mInstanceDataBuffer;
 		THandle<Buffer> mScratchBuffer;
 	};
@@ -138,11 +138,10 @@ namespace Turbo
 #endif // WITH_DEBUG_RENDERING_FEATURES
 
 		/* Internal */
+		void extracted(VkCommandBufferBeginInfo& beginInfo);
 		void Begin();
 		void End();
 		void Reset();
-
-		VkCommandBufferSubmitInfo CreateSubmitInfo() const;
 	};
 
 } // Turbo

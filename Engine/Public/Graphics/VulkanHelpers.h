@@ -26,8 +26,8 @@ namespace Turbo
 		inline VkExtent2D ToExtent2D(const glm::uvec2& size) { return {size.x, size.y}; }
 		inline VkExtent3D ToExtent3D(const glm::uvec3& size) { return {size.x, size.y, size.z}; }
 
-		inline VkOffset2D ToOffset2D(const glm::ivec2& size) { return VkOffset2D{size.x, size.y}; }
-		inline VkOffset3D ToOffset3D(const glm::ivec3& size) { return VkOffset3D{size.x, size.y, size.z}; }
+		inline VkOffset2D ToOffset2D(const glm::ivec2& size) { return {size.x, size.y}; }
+		inline VkOffset3D ToOffset3D(const glm::ivec3& size) { return {size.x, size.y, size.z}; }
 	}
 
 	constexpr VkColorComponentFlags kRGBABits
@@ -76,6 +76,8 @@ namespace Turbo
 	{
 		switch (stage)
 		{
+		case VK_SHADER_STAGE_COMPUTE_BIT:
+			return "main";
 		case VK_SHADER_STAGE_VERTEX_BIT:
 			return "vsMain";
 		case VK_SHADER_STAGE_FRAGMENT_BIT:

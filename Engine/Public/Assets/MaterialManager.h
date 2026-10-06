@@ -94,14 +94,10 @@ namespace Turbo
 
 		THandle<FMaterial::Instance> CreateMaterialInstance(THandle<FMaterial> materialHandle);
 
-		template<typename PerInstanceData>
-		void UpdateMaterialInstance(CommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, PerInstanceData* data);
-		void UpdateMaterialInstance(CommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, std::span<ByteType> data);
+		void UpdateMaterialInstance(CommandBuffer* cmd, THandle<FMaterial::Instance> instanceHandle, DataView data);
 		[[nodiscard]] DeviceAddress GetMaterialInstanceAddress(THandle<FMaterial::Instance> instanceHandle) const;
 
-		template<typename MaterialData>
-		void UpdateMaterialData(CommandBuffer& cmd, THandle<FMaterial> handle, MaterialData* data);
-		auto UpdateMaterialData(CommandBuffer& cmd, THandle<FMaterial> handle, std::span<ByteType> data) -> void;
+		void UpdateMaterialData(CommandBuffer* cmd, THandle<FMaterial> handle, DataView data);
 		[[nodiscard]] DeviceAddress GetMaterialDataAddress(THandle<FMaterial> handle) const;
 
 	public:
@@ -133,16 +129,4 @@ namespace Turbo
 
 		entt::dense_map<FName, THandle<FMaterial>> mMaterialNameLookUp;
 	};
-
-	template <typename PerInstanceData>
-	void FMaterialManager::UpdateMaterialInstance(CommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, PerInstanceData* data)
-	{
-		UpdateMaterialInstance(cmd, instanceHandle, std::span<ByteType>(reinterpret_cast<ByteType*>(data), sizeof(PerInstanceData)));
-	}
-
-	template <typename MaterialData>
-	void FMaterialManager::UpdateMaterialData(CommandBuffer& cmd, THandle<FMaterial> handle, MaterialData* data)
-	{
-		UpdateMaterialData(cmd, handle, std::span<ByteType>(reinterpret_cast<ByteType*>(data), sizeof(MaterialData)));
-	}
 } // Turbo

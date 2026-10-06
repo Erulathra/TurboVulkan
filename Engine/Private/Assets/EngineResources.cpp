@@ -37,18 +37,15 @@ namespace Turbo
 				.mName = kOpaqueBasePass
 			});
 
-			gpu->ImmediateSubmit(
-				FOnImmediateSubmit::CreateLambda(
-					[&](CommandBuffer& cmd)
-					{
-						FBasePassMaterialData matData;
-						matData.mBaseColorSampler = gDefaultLinearSampler.GetIndex();
-						matData.mMetalicRoughnessSampler = gDefaultLinearSampler.GetIndex();
-						matData.mNormalSampler = gDefaultLinearSampler.GetIndex();
+			gpu->ImmediateSubmit([&](CommandBuffer* cmd)
+			{
+				FBasePassMaterialData matData;
+				matData.mBaseColorSampler = gDefaultLinearSampler.GetIndex();
+				matData.mMetalicRoughnessSampler = gDefaultLinearSampler.GetIndex();
+				matData.mNormalSampler = gDefaultLinearSampler.GetIndex();
 
-						materialManager.UpdateMaterialData<FBasePassMaterialData>(cmd, basePassMat, &matData);
-					})
-			);
+				materialManager.UpdateMaterialData(cmd, basePassMat, MakeDataView(&matData));
+			});
 		}
 
 	}
@@ -76,6 +73,7 @@ namespace Turbo
 		void InitEngineTextures(GPUDevice* gpu)
 		{
 			TextureBuilder textureBuilder = {
+   			.mFlags = ETextureFlags::SampledImage,
 			   .mFormat = VK_FORMAT_R8G8B8A8_UNORM,
 				.mType = ETextureType::Texture2D,
 			};
@@ -83,22 +81,22 @@ namespace Turbo
 			textureBuilder.mName = FName("Engine::White");
 			gWhiteTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 whiteBytes[]{0xff, 0xff, 0xff, 0xff};
-			gpu->UploadTextureUsingStagingBuffer(gWhiteTexture, whiteBytes);
+			gpu->UploadTextureUsingStagingBuffer(gWhiteTexture, MakeView(whiteBytes, ArrayLen(whiteBytes)));
 
 			textureBuilder.mName = FName("Engine::Black");
 			gBlackTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 blackBytes[]{0x0, 0x0, 0x0, 0xff};
-			gpu->UploadTextureUsingStagingBuffer(gBlackTexture, blackBytes);
+			gpu->UploadTextureUsingStagingBuffer(gBlackTexture, MakeView(blackBytes, ArrayLen(blackBytes)));
 
 			textureBuilder.mName = FName("Engine::ORMPlaceholder");
 			gORMPlaceholderTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 ormBytes[]{0xFF, 0xFF, 0xFF, 0xFF};
-			gpu->UploadTextureUsingStagingBuffer(gORMPlaceholderTexture, ormBytes);
+			gpu->UploadTextureUsingStagingBuffer(gORMPlaceholderTexture, MakeView(ormBytes, ArrayLen(ormBytes)));
 
 			textureBuilder.mName = FName("Engine::FlatNormalMap");
 			gFlatNormalMapTexture = gpu->CreateTexture(textureBuilder);
 			constexpr u8 flatNormalBytes[]{0x80, 0x80, 0xFF, 0xFF};
-			gpu->UploadTextureUsingStagingBuffer(gFlatNormalMapTexture, flatNormalBytes);
+			gpu->UploadTextureUsingStagingBuffer(gFlatNormalMapTexture, MakeView(flatNormalBytes, ArrayLen(flatNormalBytes)));
 		}
 
 		void LoadPlaceholders()

@@ -10,7 +10,7 @@ namespace Turbo
 
 	void FMaterialManager::Init(GPUDevice* gpu)
 	{
-	   mGPU = gpu;
+		mGPU = gpu;
 	}
 
 	void FMaterialManager::Destroy(GPUDevice* gpu)
@@ -20,7 +20,7 @@ namespace Turbo
 
 		for (const auto& [key, value] : mMaterialToMaterialInstanceMap)
 		{
-   		materialsToDestroy.push_back(key);
+			materialsToDestroy.push_back(key);
 		}
 
 		for (THandle<FMaterial> materialHandle : materialsToDestroy)
@@ -32,21 +32,24 @@ namespace Turbo
 	PipelineBuilder FMaterialManager::CreateOpaquePipeline(std::string_view shaderName)
 	{
 		PipelineBuilder pipelineBuilder = {
-         .mDepthStencilBuilder = {
-   		   .mDepthCompareOperator = VK_COMPARE_OP_EQUAL,
-   			.mbEnableDepthTest = true,
-   			.mbEnableWriteDepth = false
-   		},
-   		.mShaderStateBuilder = {
-       		{FName(shaderName), VK_SHADER_STAGE_VERTEX_BIT},
-			   {FName(shaderName), VK_SHADER_STAGE_FRAGMENT_BIT},
-         },
-         .mPipelineRenderingBuilder = {
-   			.mColorAttachmentFormats = { FGeometryBuffer::kColorFormat },
-   			.mDepthAttachmentFormat = FGeometryBuffer::kDepthStencilFormat,
-   		},
-		   .mPushConstantSize = sizeof(FMaterial::PushConstants),
-		   .mName = FName(fmt::format("Material_{}", shaderName)),
+			.mDepthStencilBuilder = {
+				.mDepthCompareOperator = VK_COMPARE_OP_EQUAL,
+				.mbEnableDepthTest = true,
+				.mbEnableWriteDepth = false
+			},
+			.mBlendStateBuilder = {
+				BlendState::CreateNoBlending()
+			},
+			.mShaderStateBuilder = {
+		 		{FName(shaderName), VK_SHADER_STAGE_VERTEX_BIT},
+				{FName(shaderName), VK_SHADER_STAGE_FRAGMENT_BIT},
+			},
+			.mPipelineRenderingBuilder = {
+				.mColorAttachmentFormats = { FGeometryBuffer::kColorFormat },
+				.mDepthAttachmentFormat = FGeometryBuffer::kDepthStencilFormat,
+			},
+			.mPushConstantSize = sizeof(FMaterial::PushConstants),
+			.mName = FName(fmt::format("Material_{}", shaderName)),
 		};
 
 		return pipelineBuilder;
@@ -56,13 +59,13 @@ namespace Turbo
 	{
 		PipelineBuilder pipelineBuilder = {
 			.mDepthStencilBuilder = {
-			   .mDepthCompareOperator = VK_COMPARE_OP_GREATER,
+				.mDepthCompareOperator = VK_COMPARE_OP_GREATER,
 				.mbEnableDepthTest = true,
 				.mbEnableWriteDepth = true,
 			},
 			.mShaderStateBuilder = {{FName(shaderName), VK_SHADER_STAGE_VERTEX_BIT}},
 			.mPipelineRenderingBuilder = {
-			   .mDepthAttachmentFormat = FGeometryBuffer::kDepthStencilFormat,
+				.mDepthAttachmentFormat = FGeometryBuffer::kDepthStencilFormat,
 			},
 			.mPushConstantSize = sizeof(FMaterial::PushConstants),
 			.mName = FName(fmt::format("Material_{}_Depth", shaderName)),
@@ -95,7 +98,7 @@ namespace Turbo
 		if (targetBufferSize > 0)
 		{
 			BufferBuilder bufferBuilder = {
-			   .mBufferFlags = EBufferFlags::CreateMapped | EBufferFlags::StorageBuffer,
+				.mBufferFlags = EBufferFlags::CreateMapped | EBufferFlags::StorageBuffer,
 				.mSize = targetBufferSize,
 				.mName =  FName(fmt::format("{}_Uniforms", builder.mGraphicsPipeline->mName)),
 			};
@@ -151,7 +154,7 @@ namespace Turbo
 		return instanceHandle;
 	}
 
-	void FMaterialManager::UpdateMaterialInstance(CommandBuffer& cmd, THandle<FMaterial::Instance> instanceHandle, std::span<ByteType> data)
+	void FMaterialManager::UpdateMaterialInstance(CommandBuffer* cmd, THandle<FMaterial::Instance> instanceHandle, DataView data)
 	{
 		TRACE_ZONE_SCOPED();
 
@@ -160,11 +163,11 @@ namespace Turbo
 		const FMaterial::Instance* instance = mMaterialInstancePool.Get(instanceHandle);
 		const FMaterial* material = mMaterialPool.Get(instance->material);
 
-		TURBO_CHECK(data.size() == material->mPerInstanceDataSize)
+		TURBO_CHECK(data.mSize == material->mPerInstanceDataSize)
 
 		const Buffer* instancesDataBuffer = mGPU->AccessBuffer(material->mDataBuffer);
 		ByteType* targetInstanceAddress = instancesDataBuffer->mMappedAddress + CalculateInstanceByteOffset(*material, instance->mUniformBufferIndex);
-		std::memcpy(targetInstanceAddress, data.data(), data.size());
+		std::memcpy(targetInstanceAddress, data.mBegin, data.mSize);
 	}
 
 	DeviceAddress FMaterialManager::GetMaterialInstanceAddress(THandle<FMaterial::Instance> instanceHandle) const
@@ -182,17 +185,17 @@ namespace Turbo
 		return kNullDeviceAddress;
 	}
 
-	void FMaterialManager::UpdateMaterialData(CommandBuffer& cmd, THandle<FMaterial> handle, std::span<ByteType> data)
+	void FMaterialManager::UpdateMaterialData(CommandBuffer* cmd, THandle<FMaterial> handle, DataView data)
 	{
 		TRACE_ZONE_SCOPED();
 
 		TRACE_GPU_SCOPED(mGPU, cmd, "Update Material Data")
 
 		const FMaterial* material = mMaterialPool.Get(handle);
-		TURBO_CHECK(data.size() == material->mMaterialDataSize)
+		TURBO_CHECK(data.mSize == material->mMaterialDataSize)
 
 		const Buffer* instancesDataBuffer = mGPU->AccessBuffer(material->mDataBuffer);
-		std::memcpy(instancesDataBuffer->mMappedAddress, data.data(), data.size());
+		Memory::Memcpy(instancesDataBuffer->mMappedAddress, data.mBegin, data.mSize);
 	}
 
 	DeviceAddress FMaterialManager::GetMaterialDataAddress(THandle<FMaterial> handle) const

@@ -46,7 +46,7 @@ namespace Turbo
 	struct FProjectionDirty {};
 	struct FMainViewport {};
 
-	struct FViewData final
+	struct ViewData final
 	{
 		glm::float4x4 mProjectionMatrix = {1.f};
 		glm::float4x4 mViewMatrix = {1.f};

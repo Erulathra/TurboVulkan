@@ -3,9 +3,10 @@
 #include "CommonTypeDefs.h"
 #include "Core/DataStructures/ArrayView.h"
 #include "Core/DataStructures/Stack.h"
-#include "Resources.h"
-#include "Graphics/GraphicsCore.h"
 #include "Graphics/Enums.h"
+#include "Graphics/GraphicsCore.h"
+#include "Resources.h"
+#include "VulkanHelpers.h"
 
 #include "volk.h"
 
@@ -14,7 +15,7 @@ namespace Turbo
 	struct BufferBuilder
 	{
 	   /* Data */
-		u8 mBufferFlags = EBufferFlags::None;
+		EBufferFlags mBufferFlags = EBufferFlags::None;
 		DeviceSize mSize = 0;
 		const void* mInitialData = nullptr;
 		FName mName = {};
@@ -33,7 +34,7 @@ namespace Turbo
    	u16 mHeight = 1;
    	u16 mDepth = 1;
    	u8 mNumMips = 1;
-   	ETextureFlags::Type mFlags = ETextureFlags::None;
+   	ETextureFlags mFlags = ETextureFlags::None;
 
    	VkFormat mFormat = VK_FORMAT_UNDEFINED;
    	ETextureType mType = ETextureType::Texture2D;
@@ -41,7 +42,16 @@ namespace Turbo
    	FName mName;
 
       /* Constructors */
-      static TextureBuilder Create2D(glm::uint2 size, VkFormat format, FName name, ETextureFlags::Type flags = ETextureFlags::Default);
+      inline static TextureBuilder Create2D(glm::uint2 size, VkFormat format, FName name, ETextureFlags flags = ETextureFlags::Default)
+      {
+         return {
+            .mWidth = SafeTrunc<u16>(size.x),
+            .mDepth = SafeTrunc<u16>(size.y),
+            .mFlags = flags,
+            .mFormat = format,
+            .mName = name,
+         };
+      }
 	};
 
 	struct SamplerBuilder

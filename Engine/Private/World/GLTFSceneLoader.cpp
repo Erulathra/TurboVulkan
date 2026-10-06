@@ -90,69 +90,66 @@ namespace Turbo
 		materialInstanceHandles.reserve(gltfAsset->materials.size());
 
 		// Load and submit Materials
-		gpu->ImmediateSubmit(
-			FOnImmediateSubmit::CreateLambda(
-				[&](CommandBuffer& cmd)
+		gpu->ImmediateSubmit([&](CommandBuffer* cmd)
+		{
+			for (const fastgltf::Material& gltfMaterial : gltfAsset->materials)
+			{
+				if (gltfMaterial.alphaMode != fastgltf::AlphaMode::Opaque)
 				{
-					for (const fastgltf::Material& gltfMaterial : gltfAsset->materials)
-					{
-						if (gltfMaterial.alphaMode != fastgltf::AlphaMode::Opaque)
-						{
-							// We don't support transparent materials for now
-							TURBO_LOG(LogGLTFSceneLoader, Warn, "Unimplemented material. Skipping...")
-							materialInstanceHandles.emplace_back();
-							continue;
-						}
+					// We don't support transparent materials for now
+					TURBO_LOG(LogGLTFSceneLoader, Warn, "Unimplemented material. Skipping...")
+					materialInstanceHandles.emplace_back();
+					continue;
+				}
 
-						const fastgltf::PBRData& pbrData = gltfMaterial.pbrData;
+				const fastgltf::PBRData& pbrData = gltfMaterial.pbrData;
 
-						THandle<FMaterial::Instance> materialInstanceHandle = materialManager.CreateMaterialInstance(opaqueMaterial);
-						EngineMaterials::FBasePassInstanceData instanceData = {};
+				THandle<FMaterial::Instance> materialInstanceHandle = materialManager.CreateMaterialInstance(opaqueMaterial);
+				EngineMaterials::FBasePassInstanceData instanceData = {};
 
-						if (pbrData.baseColorTexture.has_value())
-						{
-							instanceData.mBaseColorTexture = loadedTextures[pbrData.baseColorTexture.value().textureIndex].GetIndex();
-						}
-						else
-						{
-							instanceData.mBaseColorTexture = EngineResources::GetWhiteTexture().GetIndex();
-						}
+				if (pbrData.baseColorTexture.has_value())
+				{
+					instanceData.mBaseColorTexture = loadedTextures[pbrData.baseColorTexture.value().textureIndex].GetIndex();
+				}
+				else
+				{
+					instanceData.mBaseColorTexture = EngineResources::GetWhiteTexture().GetIndex();
+				}
 
-						if (pbrData.metallicRoughnessTexture.has_value())
-						{
-							instanceData.mMetalicRoughnessTexture = loadedTextures[pbrData.metallicRoughnessTexture.value().textureIndex].GetIndex();
-						}
-						else
-						{
-							instanceData.mMetalicRoughnessTexture = EngineResources::GetORMPlaceholderTexture().GetIndex();
-						}
+				if (pbrData.metallicRoughnessTexture.has_value())
+				{
+					instanceData.mMetalicRoughnessTexture = loadedTextures[pbrData.metallicRoughnessTexture.value().textureIndex].GetIndex();
+				}
+				else
+				{
+					instanceData.mMetalicRoughnessTexture = EngineResources::GetORMPlaceholderTexture().GetIndex();
+				}
 
-						if (gltfMaterial.normalTexture.has_value())
-						{
-							instanceData.mNormalTexture = loadedTextures[gltfMaterial.normalTexture.value().textureIndex].GetIndex();
-							instanceData.mNormalScale = gltfMaterial.normalTexture.value().scale;
-						}
-						else
-						{
-							instanceData.mNormalTexture = EngineResources::GetFlatNormalMapTexture().GetIndex();
-							instanceData.mNormalScale = 0.f;
-						}
+				if (gltfMaterial.normalTexture.has_value())
+				{
+					instanceData.mNormalTexture = loadedTextures[gltfMaterial.normalTexture.value().textureIndex].GetIndex();
+					instanceData.mNormalScale = gltfMaterial.normalTexture.value().scale;
+				}
+				else
+				{
+					instanceData.mNormalTexture = EngineResources::GetFlatNormalMapTexture().GetIndex();
+					instanceData.mNormalScale = 0.f;
+				}
 
-						instanceData.mBaseColorFactor = glm::float4{
-							pbrData.baseColorFactor[0],
-							pbrData.baseColorFactor[1],
-							pbrData.baseColorFactor[2],
-							pbrData.baseColorFactor[3],
-						};
+				instanceData.mBaseColorFactor = glm::float4{
+					pbrData.baseColorFactor[0],
+					pbrData.baseColorFactor[1],
+					pbrData.baseColorFactor[2],
+					pbrData.baseColorFactor[3],
+				};
 
-						instanceData.mMetalicFactor = pbrData.metallicFactor;
-						instanceData.mRoughnessFactor = pbrData.roughnessFactor;
+				instanceData.mMetalicFactor = pbrData.metallicFactor;
+				instanceData.mRoughnessFactor = pbrData.roughnessFactor;
 
-						materialManager.UpdateMaterialInstance<EngineMaterials::FBasePassInstanceData>(cmd, materialInstanceHandle, &instanceData);
-						materialInstanceHandles.push_back(materialInstanceHandle);
-					}
-				})
-		);
+				materialManager.UpdateMaterialInstance(cmd, materialInstanceHandle, MakeDataView(&instanceData));
+				materialInstanceHandles.push_back(materialInstanceHandle);
+			}
+		});
 
 		// Load all meshes and submeshes
 		std::vector<FSceneMeshNodeData> meshes;

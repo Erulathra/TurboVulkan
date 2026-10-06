@@ -11,7 +11,7 @@ namespace Turbo
   	   char* mStart;
   	   u32 mSize;
   	};
-  	#define InitStringView(charArray) StringView{ .mStart = (charArray), .mSize = ArrayLen(charArray), }
+  	#define MakeStringView(charArray) StringView{ .mStart = (charArray), .mSize = ArrayLen(charArray), }
 
    namespace StringUtils
    {

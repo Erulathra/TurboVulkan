@@ -4,25 +4,25 @@
 #include "Debug/RenderDocFrameDebuggerAPI.h"
 #include "Graphics/CommandBuffer.h"
 #include "Graphics/GPUDevice.h"
-#include "Graphics/FrameGraph/RenderGraph.h"
+#include "Graphics/RenderGraph//RenderGraph.h"
 
 namespace Turbo
 {
 #if WITH_DEBUG_RENDERING_FEATURES
-	FScopedLabelRegion::FScopedLabelRegion(CommandBuffer& commandBuffer, const char* label, glm::float4 color)
-		: mCommandBuffer(&commandBuffer)
+	FScopedLabelRegion::FScopedLabelRegion(CommandBuffer* commandBuffer, const char* label, glm::float4 color)
+		: mCommandBuffer(commandBuffer)
 	{
 		TURBO_CHECK(mCommandBuffer && mCommandBuffer->mGpu)
-		commandBuffer.BeginDebugUtilsLabel(label, color);
+		commandBuffer->BeginDebugUtilsLabel(label, color);
 
 #if WITH_PROFILER
 		mGPUZone = new tracy::VkCtxScope(
-			commandBuffer.mGpu->mTraceGpuCtx,
+			commandBuffer->mGpu->mTraceGpuCtx,
 			0,
 			StringUtils::kEmptyCString, 0,
 			StringUtils::kEmptyCString, 0,
 			label, std::strlen(label),
-			commandBuffer.mVkCommandBuffer,
+			commandBuffer->mVkCommandBuffer,
 			true
 		);
 
@@ -65,12 +65,10 @@ namespace Turbo
 
 			static FName passName = FName("BeginRenderCapture");
 			auto pass = graphBuilder.AddPass(passName, EPassType::Compute);
-			pass->mExecutePass.BindLambda(
-				[](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
-				{
-					entt::locator<IFrameDebuggerAPI>::value().BeginCapture(gpu, nullptr);
-				}
-			);
+			pass->mExecutePass.BindLambda([](GPUDevice* gpu, CommandBuffer* cmd, FRenderResources& resources)
+			{
+				entt::locator<IFrameDebuggerAPI>::value().BeginCapture(gpu, nullptr);
+			});
 		}
 	}
 
@@ -80,12 +78,10 @@ namespace Turbo
 		{
 			static FName passName = FName("EndRenderCapture");
 			FRGPassInitializer pass = mGraphBuilder->AddPass(passName, EPassType::Compute);
-			pass->mExecutePass.BindLambda(
-				[](GPUDevice* gpu, CommandBuffer& cmd, FRenderResources& resources)
-				{
-					entt::locator<IFrameDebuggerAPI>::value().EndCapture(gpu, nullptr);
-				}
-			);
+			pass->mExecutePass.BindLambda([](GPUDevice* gpu, CommandBuffer* cmd, FRenderResources& resources)
+			{
+				entt::locator<IFrameDebuggerAPI>::value().EndCapture(gpu, nullptr);
+			});
 		}
 	}
 } // Turbo

@@ -15,28 +15,17 @@ namespace Turbo
 		T* mBegin;
 		SizeType mSize;
 
-		/* Constructors */
-		TArrayView(T* begin, SizeType size)
-			: mBegin(begin)
-			, mSize(size)
-		{
-		}
-
-		/* Methods */
-		T* Data() { return mBegin; }
-		SizeType Size() { return mSize; }
-
 		/* Operators */
 		T& operator[](SizeType index)
 		{
-			TURBO_CHECK(index > 0 && index < mSize)
-			return mBegin + index;
+			TURBO_CHECK(index >= 0 && index < mSize)
+			return *(mBegin + index);
 		}
 
 		const T& operator[](SizeType index) const
 		{
-			TURBO_CHECK(index > 0 && index < mSize)
-			return mBegin + index;
+			TURBO_CHECK(index >= 0 && index < mSize)
+			return *(mBegin + index);
 		}
 
 		/* Iterators */
@@ -44,4 +33,23 @@ namespace Turbo
 		Iterator end() { return mBegin + mSize; }
 	};
 
+	template<typename T>
+	TArrayView<T> MakeView(T* begin, SizeType size)
+	{
+	   return {.mBegin = begin, .mSize = size};
+	}
+
+	using DataView = TArrayView<u8>;
+
+	template<typename T>
+	DataView MakeDataView(T* objectPtr)
+	{
+		return {(u8*)objectPtr, sizeof(T)};
+	}
+
+	template<typename T>
+	DataView MakeDataView(T& objectPtr)
+	{
+		return {(u8*)&objectPtr, sizeof(T)};
+	}
 } // namespace Turbo

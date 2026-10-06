@@ -2,8 +2,7 @@
 
 #include "CommonTypeDefs.h"
 #include "Core/Allocators/Arena.h"
-#include "Graphics/FrameGraph/RenderGraph.h"
-#include "Graphics/FrameGraph/RenderGraphHelpers.h"
+#include "Graphics/RenderGraph/RenderGraphHelpers.h"
 #include "Layers/Event.h"
 
 namespace Turbo
@@ -16,7 +15,7 @@ namespace Turbo
 	struct World;
    struct Engine;
    struct InputSystem;
-   struct ShaderCompiler;
+   struct RenderGraph;
    struct Window;
 
 	enum class EWindowEvent : u32;
@@ -62,7 +61,6 @@ namespace Turbo
 		CoreTimer* mCoreTimer;
 		Window* mWindow;
 		GPUDevice* mGPU;
-		ShaderCompiler* mShaderCompiler;
 		RenderGraph* mRenderGraph;
 		InputSystem* mInputSystem;
 

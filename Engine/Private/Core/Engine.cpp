@@ -13,7 +13,7 @@
 #include "Core/WindowEvents.h"
 #include "Debug/IConsoleManager.h"
 #include "Graphics/Debug.h"
-#include "Graphics/FrameGraph/RenderGraph.h"
+#include "Graphics/RenderGraph//RenderGraph.h"
 #include "Graphics/GPUDevice.h"
 #include "Graphics/GeometryBuffer.h"
 #include "Layers/ConsoleFrontendLayer.h"
@@ -74,9 +74,6 @@ namespace Turbo
 
 		mGPU = (GPUDevice*)platformMemory->mPersistentData.Allocate(sizeof(GPUDevice));
 		mGPU->Init(this);
-
-		mShaderCompiler = (ShaderCompiler*)platformMemory->mPersistentData.Allocate(sizeof(ShaderCompiler));
-		mShaderCompiler->Init(this);
 
 	   // TODO(SS): Frame debugger abstraction
 		IFrameDebuggerAPI::Emplace();
@@ -159,7 +156,7 @@ namespace Turbo
 			const fp32 deltaTime = mCoreTimer->mDeltaTime;
 
 			/* Begin tick */
-			mImGuiLayer->BeginTick(deltaTime);
+			mImGuiLayer->NewFrame(deltaTime);
 			mDeveloperConsoleLayer->BeginTick(deltaTime);
 
 			if (mRuntimeModule && mRuntimeModule->mfTick)
@@ -167,24 +164,24 @@ namespace Turbo
             mRuntimeModule->mfTick(mRuntimeModule->mUserData, this, deltaTime);
 			}
 
-			/* End tick */
-			mImGuiLayer->EndTick(deltaTime);
-
 			/* Rendering frame */
-
 			if (mGPU->BeginFrame(this))
 			{
 				mRenderGraph->Reset();
 
 				FGeometryBuffer& geometryBuffer = entt::locator<FGeometryBuffer>::value();
 
-				TURBO_CHECK(mGPU->mViewportSize != glm::uint2(0))
-				const glm::int2 gbufferResolution = glm::floor(glm::float2(mGPU->mViewportSize) * CVarResolutionScale.Get());
+				TURBO_CHECK(mGPU->mFramebufferSize != glm::uint2(0))
+				const glm::int2 gbufferResolution = glm::floor(glm::float2(mGPU->mFramebufferSize) * CVarResolutionScale.Get());
 				geometryBuffer.Init(mRenderGraph, gbufferResolution);
 
+				/* Register present image. */
+				// NOTE(SS): Render graph would transition the image to the PresentSrc layout
 				const THandle<Texture> presentHandle = mGPU->GetPresentImage();
 				FRGResourceHandle presentTexture = mRenderGraph->RegisterExternalTexture(
-					presentHandle, ETextureLayout::Undefined, ETextureLayout::PresentSrc
+					presentHandle,
+					ETextureLayout::Undefined,
+					ETextureLayout::PresentSrc
 				);
 
 				/* Rendering services */
@@ -196,7 +193,7 @@ namespace Turbo
 				}
 
 				/* Begin presenting frame */
-				mImGuiLayer->BeginPresentingFrame(mGPU, mRenderGraph, presentTexture);
+				mImGuiLayer->Render(mGPU, mRenderGraph, presentTexture);
 
 				/* Graph builder */
 				mRenderGraph->Compile();
@@ -222,7 +219,7 @@ namespace Turbo
 		TURBO_LOG(LogEngine, Info, "Begin exit sequence.");
 
 		mGPU->WaitIdle();
-		mGPU->FlushDestroyQueues();
+		mGPU->FlushAllDestroyQueues();
 
 		if (mRuntimeModule && mRuntimeModule->mfShutdown)
 		{
@@ -243,8 +240,6 @@ namespace Turbo
 
 		mRenderGraph->Shutdown(mGPU);
 		entt::locator<IFrameDebuggerAPI>::value().Shutdown();
-
-		mShaderCompiler->Shutdown(this);
 
 		mGPU->Shutdown(this);
 

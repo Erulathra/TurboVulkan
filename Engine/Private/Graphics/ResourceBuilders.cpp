@@ -26,7 +26,7 @@ Turbo::BufferBuilder Turbo::BufferBuilder::CreateStagingBuffer(u32 size)
 
 Turbo::BufferBuilder Turbo::BufferBuilder::CreateStagingBuffer(TArrayView<ByteType> data)
 {
-	return CreateStagingBuffer(data.Data(), data.Size());
+	return CreateStagingBuffer(data.mBegin, data.mSize);
 }
 
 Turbo::BufferBuilder Turbo::BufferBuilder::CreateScratchBuffer(u32 size)

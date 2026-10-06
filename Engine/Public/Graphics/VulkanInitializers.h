@@ -16,7 +16,5 @@ namespace Turbo {
 		VkSemaphoreSubmitInfo SemaphoreSubmitInfo(VkSemaphore signalSemaphore, VkPipelineStageFlags2 stageMask);
 		VkCommandBufferSubmitInfo CommandBufferSubmitInfo(VkCommandBuffer commandBuffer);
 		VkSubmitInfo2 SubmitInfo(const VkCommandBufferSubmitInfo& commandBuffer, const VkSemaphoreSubmitInfo* signalSemaphore, const VkSemaphoreSubmitInfo* waitSemaphore);
-
-		VkPresentInfoKHR PresentInfo(const VkSwapchainKHR& swapChain, const VkSemaphore& waitSemaphore, const u32& imageIndex);
 	};
 } // Turbo

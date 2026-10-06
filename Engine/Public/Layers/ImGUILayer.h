@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Graphics/GPUDevice.h"
+#include "Graphics/RenderGraph/RenderGraphHelpers.h"
+
 union SDL_Event;
 
 namespace Turbo
@@ -42,14 +44,10 @@ namespace Turbo
 		void Init(Engine* engine);
 		void Shutdown(Engine* engine);
 
-		void BeginTick(fp64 deltaTime);
-		void EndTick(fp64 deltaTime);
+		void NewFrame(fp64 deltaTime);
+		void Render(GPUDevice* gpu, RenderGraph* renderGraph, FRGResourceHandle presentImage);
 
-		void BeginPresentingFrame(GPUDevice* gpu, RenderGraph* renderGraph, FRGResourceHandle presentImage);
-
-		/* Internals */
 		void OnSDLEvent(Window* window, SDL_Event* sdlEvent);
-		void SetupTheme();
 	};
 
 } // Turbo

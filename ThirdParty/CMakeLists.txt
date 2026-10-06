@@ -16,7 +16,6 @@ CPMAddPackage(GITHUB_REPOSITORY "spnda/fastgltf" GIT_TAG "v0.9.0")
 
 # Libs i want to remove
 CPMAddPackage(GITHUB_REPOSITORY "fmtlib/fmt" GIT_TAG "12.2.0")
-CPMAddPackage(GITHUB_REPOSITORY "Neargye/magic_enum" GIT_TAG "v0.9.8")
 CPMAddPackage(GITHUB_REPOSITORY "spnda/dds_image" GIT_TAG "6af8726")
 CPMAddPackage(GITHUB_REPOSITORY "skypjack/entt" GIT_TAG "v3.16.0")
 #end
@@ -30,7 +29,7 @@ CPMAddPackage(
 )
 
 # ImGui
-CPMAddPackage(GITHUB_REPOSITORY "ocornut/imgui" GIT_TAG "v1.92.8-docking" DOWNLOAD_ONLY YES)
+CPMAddPackage(GITHUB_REPOSITORY "ocornut/imgui" GIT_TAG "v1.92.9b-docking" DOWNLOAD_ONLY YES)
 add_library(turbo_imgui STATIC
    ${imgui_SOURCE_DIR}/imgui.cpp
    ${imgui_SOURCE_DIR}/imgui_draw.cpp

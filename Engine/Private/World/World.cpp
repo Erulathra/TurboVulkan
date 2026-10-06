@@ -1,9 +1,10 @@
 #include "World/World.h"
 
+#include "Assets/AssetManager.h"
+#include "Core/Engine.h"
 #include "Graphics/PostProcess.h"
 #include "ProfilingMacros.h"
 #include "World/GLTFSceneLoader.h"
-#include "Assets/AssetManager.h"
 #include "World/SceneGraph.h"
 
 using namespace entt::literals;

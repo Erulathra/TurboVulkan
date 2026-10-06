@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/DataStructures/Handle.h"
+#include "Core/DataStructures/Stack.h"
 #include "Enums.h"
 #include "Graphics/GraphicsCore.h"
 
@@ -10,27 +11,17 @@ namespace Turbo
 
 	constexpr u32 kNilBinding = 0;
 
-	enum class EResourceType : u8
-	{
-		Texture,
-		RWTexture,
-		Sampler,
-		TLAS,
-
-		None,
-	};
-
 	namespace BindlessResourcesBindings
 	{
 		constexpr u32 kSampledImage = 0;
 		constexpr u32 kStorageImage = 1;
 		constexpr u32 kSampler = 2;
 		constexpr u32 kTLAS = 3;
-	}
+	} // namespace BindlessResourcesBindings
 
 	struct BindlessResourceUpdateRequest
 	{
-		EResourceType mType = EResourceType::None;
+		EResourceType mType = EResourceType::Texture;
 		u32 mBindingIndex = kNilBinding;
 		FHandle mHandle = FHandle();
 	};
@@ -45,13 +36,13 @@ namespace Turbo
 		ByteType* mMappedAddress = nullptr;
 
 		VmaAllocation mAllocation = nullptr;
-		u8 mBufferFlags = EBufferFlags::None;
+		EBufferFlags mBufferFlags = EBufferFlags::None;
 
 		THandle<Buffer> mHandle = {};
 		FName mName;
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
+		explicit constexpr operator bool() const { return IsValid(); }
 	};
 
 	struct Sampler
@@ -68,7 +59,7 @@ namespace Turbo
 		FName mName = {};
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
+		explicit constexpr operator bool() const { return IsValid(); }
 	};
 
 	struct Texture
@@ -77,7 +68,7 @@ namespace Turbo
 		VkImageView mVkImageView = nullptr;
 		VmaAllocation mAllocation = nullptr;
 
-		ETextureFlags::Type mFlags = ETextureFlags::None;
+		ETextureFlags mFlags = ETextureFlags::None;
 
 		// TODO(SS): Replace with Turbo Variant
 		VkFormat mFormat = VK_FORMAT_UNDEFINED;
@@ -94,21 +85,7 @@ namespace Turbo
 		[[nodiscard]] glm::int3 GetSize3D() const { return glm::ivec3{mWidth, mHeight, mDepth}; }
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
-	};
-
-	struct ShaderState
-	{
-	   VkPipelineShaderStageCreateInfo mShaderStageCrateInfo[kMaxShaderStages];
-		u32 mNumActiveShaders = 0;
-
-		bool mbGraphicsPipeline = true;
-
-		THandle<ShaderState> mHandle;
-		FName mName;
-
-		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
+		explicit constexpr operator bool() const { return IsValid(); }
 	};
 
 	struct Binding
@@ -128,30 +105,26 @@ namespace Turbo
 		THandle<DescriptorSetLayout> mHandle = {};
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
+		explicit constexpr operator bool() const { return IsValid(); }
+	};
+
+	struct ShaderState
+	{
+		TStaticStack<VkShaderModule, kMaxShaderStages> mModules;
+		bool mbGraphicsPipeline;
 	};
 
 	struct Pipeline
 	{
 		VkPipeline mVkPipeline = nullptr;
 		VkPipelineLayout mVkLayout = nullptr;
-
 		VkPipelineBindPoint mVkBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-
-		THandle<ShaderState> mShaderState = {};
-		PipelineBuilder* mPipelineBuilder = nullptr; // NOTE(SS): Allows to recompile pipeline at runtime. Replace with handle?
 
 		THandle<Pipeline> mHandle;
 		FName mName;
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
-	};
-
-	enum class EAccelerationStructureType
-	{
-	   BLAS,
-		TLAS
+		explicit constexpr operator bool() const { return IsValid(); }
 	};
 
 	struct AccelerationStructure
@@ -160,26 +133,16 @@ namespace Turbo
 		DeviceAddress mDeviceAddress = 0;
 		THandle<Buffer> mBuffer = {};
 		EAccelerationStructureType mType = EAccelerationStructureType::BLAS;
+		u32 mBindingIndex = 0;
 
 		FHandle mHandle = {};
 		FName mName = {};
 
 		[[nodiscard]] constexpr bool IsValid() const { return mHandle.IsValid(); }
-		explicit constexpr operator bool() const {return IsValid();}
+		explicit constexpr operator bool() const { return IsValid(); }
 	};
-
-	struct BLAS : AccelerationStructure
-	{
-	};
-	static_assert(sizeof(BLAS) == sizeof(AccelerationStructure));
-
-	struct TLAS : AccelerationStructure
-	{
-	};
-	static_assert(sizeof(TLAS) == sizeof(AccelerationStructure));
-
 	/** Vulkan object abstractions end */
 
-} // Turbo
+} // namespace Turbo
 
 #undef RESOURCE_BODY

@@ -4,39 +4,60 @@
 #define TURBO_SMALL_NUMBER 1e-4
 #define TURBO_VERY_SMALL_NUMBER 1e-8
 
+// TODO(SS): Replace std::math with intristics
+
 namespace Turbo
 {
    template <typename T>
    concept RealType = (std::is_floating_point_v<T>);
 
+   template <typename T>
+   concept IntegerType = (std::is_integral_v<T>);
+
    namespace Math
    {
 	   template <typename T>
-	   T Min(T A, T B)
-	   {
-		   return A < B ? A : B;
-	   }
+	   inline T Min(T A, T B) { return A < B ? A : B; }
 
 	   template <typename T>
-	   T Max(T A, T B)
-	   {
-		   return A > B ? A : B;
-	   }
+	   inline T Max(T A, T B) { return A > B ? A : B; }
+
+		inline fp32 Ceil(fp32 value) { return ceilf(value); }
+		inline fp32 Floor(fp32 value) { return floorf(value); }
+		inline fp32 Round(fp32 value) { return roundf(value); }
+
+		inline fp64 Ceil(fp64 value) { return ceil(value); }
+		inline fp64 Floor(fp64 value) { return floor(value); }
+		inline fp64 Round(fp64 value) { return round(value); }
+
+		template<IntegerType T>
+		inline T CeilToInt(fp32 value) { return (T)Ceil(value); }
+		template<IntegerType T>
+		inline T FloorToInt(fp32 value) { return (T)Floor(value); }
+		template<IntegerType T>
+		inline T RoundToInt(fp32 value) { return (T)Round(value); }
+
+		template<IntegerType T>
+		inline T CeilToInt(fp64 value) { return (T)Ceil(value); }
+		template<IntegerType T>
+		inline T FloorToInt(fp64 value) { return (T)Floor(value); }
+		template<IntegerType T>
+		inline T RoundToInt(fp64 value) { return (T)Round(value); }
 
 	   template <RealType T>
-	   bool NearlyEqual(const T& lhs, const T& rhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
+	   inline bool NearlyEqual(const T& lhs, const T& rhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
 	   {
 		   return glm::epsilonEqual(lhs, rhs, epsilon);
 	   }
 
 	   template <RealType T>
-	   bool NearlyZero(const T& lhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
+	   inline bool NearlyZero(const T& lhs, const T& epsilon = static_cast<T>(TURBO_VERY_SMALL_NUMBER))
 	   {
 		   return glm::epsilonEqual(lhs, static_cast<T>(0), epsilon);
 	   }
 
 	   template <typename T>
-	   T DivideAndRoundUp(T lhs, T rhs)
+	   inline T DivideAndRoundUp(T lhs, T rhs)
 	   {
 		   return glm::ceil(static_cast<fp32>(lhs) / rhs);
 	   }
@@ -47,8 +68,29 @@ namespace Turbo
 		   return {DivideAndRoundUp(lhs.x, rhs.x), DivideAndRoundUp(lhs.y, rhs.y), DivideAndRoundUp(lhs.z, rhs.z)};
 	   }
 
+		/* Bit operations */
+		inline u32 CountTrailingZeros(u32 value)
+		{
+		   return std::countr_zero(value);
+		}
+
+		inline u32 CountLeadingZeros(u32 value)
+		{
+		   return std::countl_zero(value);
+		}
+
+		inline u32 CountTrailingOnes(u32 value)
+		{
+		   return std::countr_zero(~value);
+		}
+
+		inline u32 CountLeadingOnes(u32 value)
+		{
+		   return std::countl_zero(~value);
+		}
+
 	   template <typename T>
-	   T SafeNormal(T value)
+	   inline T SafeNormal(T value)
 	   {
 		   if (glm::length(value) < TURBO_SMALL_NUMBER)
 		   {
@@ -58,8 +100,7 @@ namespace Turbo
 		   return glm::normalize(value);
 	   }
 
-	   template <typename T>
-		   requires std::is_floating_point_v<T>
+	   template <RealType T>
 	   T NormalizeAngle(T radians)
 	   {
 		   constexpr T TwoPi = glm::two_pi<T>();
@@ -90,11 +131,15 @@ namespace Turbo
 
 	/* Safe truncate overloads */
 	template <typename DstT, typename SrcT>
-      requires std::is_integral_v<SrcT> && std::is_unsigned_v<SrcT>
-            && std::is_integral_v<DstT> && std::is_unsigned_v<DstT>
+      requires std::is_integral_v<SrcT> && std::is_integral_v<DstT>
    DstT SafeTrunc(SrcT x)
    {
-      TURBO_CHECK(x < std::numeric_limits<i16>::max())
+      TURBO_CHECK(x < std::numeric_limits<DstT>::max())
+      if constexpr (std::is_unsigned_v<DstT>)
+      {
+	      TURBO_CHECK(x >= 0)
+      }
+
       return static_cast<DstT>(x);
    }
 } // Turbo

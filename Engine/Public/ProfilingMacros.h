@@ -29,10 +29,10 @@ using FTraceGPUCtx = TracyVkCtx;
 	TracyVkContextCalibrated(INSTANCE, PHYSICAL_DEVICE, DEVICE, QUEUE, COMMAND_BUFFER, INSTANCE_PROC_ADDR, DEVICE_PROC_ADDR)
 
 #define TRACE_DESTROY_GPU_CTX(CTX) TracyVkDestroy(CTX)
-#define TRACE_GPU_COLLECT(CTX, COMMAND_BUFFER) TracyVkCollect(CTX, COMMAND_BUFFER)
+#define TRACE_GPU_COLLECT(CTX, COMMAND_BUFFER) TracyVkCollect(CTX, (COMMAND_BUFFER)->mVkCommandBuffer)
 
-#define TRACE_GPU_SCOPED(GPU, COMMAND_BUFFER, NAME) TracyVkZone((GPU)->mTraceGpuCtx, (COMMAND_BUFFER).mVkCommandBuffer, NAME);
-#define TRACE_GPU_SCOPED(GPU, COMMAND_BUFFER, NAME) TracyVkZone((GPU)->mTraceGpuCtx, (COMMAND_BUFFER).mVkCommandBuffer, NAME);
+#define TRACE_GPU_SCOPED(GPU, COMMAND_BUFFER, NAME) TracyVkZone((GPU)->mTraceGpuCtx, (COMMAND_BUFFER)->mVkCommandBuffer, NAME);
+#define TRACE_GPU_SCOPED(GPU, COMMAND_BUFFER, NAME) TracyVkZone((GPU)->mTraceGpuCtx, (COMMAND_BUFFER)->mVkCommandBuffer, NAME);
 
 #define TRACE_MARK_FRAME() tracy::Profiler::SendFrameMark( nullptr )
 

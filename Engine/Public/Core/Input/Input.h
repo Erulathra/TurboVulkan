@@ -43,7 +43,7 @@ namespace Turbo
 		RightAlt	= 1 << 5,
 	};
 
-	DEFINE_ENUM_OPERATORS(EKeyModifier, u8)
+	DEFINE_ENUM_OPERATORS(EKeyModifier)
 
 	struct FKeyEvent : FEventBase
 	{

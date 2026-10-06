@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Core/Engine.h"
+
 DECLARE_LOG_CATEGORY(LogGLTFSceneLoader, Display, Display)
 
 namespace Turbo

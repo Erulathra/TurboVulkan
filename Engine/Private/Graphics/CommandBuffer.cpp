@@ -1,5 +1,6 @@
 #include "Graphics/CommandBuffer.h"
 
+#include "Graphics/GraphicsCore.h"
 #include "CommonMacros.h"
 #include "Core/DataStructures/Handle.h"
 #include "Core/Engine.h"
@@ -18,7 +19,9 @@ namespace Turbo
 
 		beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
 
-		CHECK_VULKAN(vkBeginCommandBuffer(mVkCommandBuffer, &beginInfo));
+		CHECK_VULKAN(vkBeginCommandBuffer(mVkCommandBuffer, &beginInfo))
+
+		// TODO: Bind bindless and rendergraph descriptor sets
 	}
 
 	void CommandBuffer::End()
@@ -131,32 +134,29 @@ namespace Turbo
 		const glm::int2 texSize = dstTexture->GetSize2D();
 		const glm::int2 mipSize = glm::int2(texSize.x >> mipIndex, texSize.y >> mipIndex);
 
-		VkImageSubresourceLayers imageSubresource = {};
-		imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		imageSubresource.mipLevel = mipIndex;
-		imageSubresource.baseArrayLayer = 0;
-		imageSubresource.layerCount = 1;
+		const VkBufferImageCopy2 bufferImageCopy = {
+			.sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2,
+			.bufferOffset = bufferOffset,
+			.bufferRowLength = SafeTrunc<u32>(mipSize.x),
+			.bufferImageHeight = SafeTrunc<u32>(mipSize.y),
+			.imageSubresource = {
+				.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+				.mipLevel = mipIndex,
+				.baseArrayLayer = 0,
+				.layerCount = 1,
+			},
+			.imageOffset = VulkanConverters::ToOffset3D(glm::int3(0.f)),
+			.imageExtent = VulkanConverters::ToExtent3D(glm::int3(mipSize, 1.f)),
+		};
 
-		VkBufferImageCopy2 bufferImageCopy = {};
-		bufferImageCopy.sType = VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2;
-		bufferImageCopy.pNext = nullptr;
-
-		bufferImageCopy.bufferOffset = bufferOffset;
-		bufferImageCopy.bufferRowLength = mipSize.x;
-		bufferImageCopy.bufferImageHeight = mipSize.y;
-		bufferImageCopy.imageOffset = VulkanConverters::ToOffset3D(glm::int3(0.f));
-		bufferImageCopy.imageExtent = VulkanConverters::ToExtent3D(glm::int3(mipSize, 1.f));
-		bufferImageCopy.imageSubresource = imageSubresource;
-
-		VkCopyBufferToImageInfo2 copyBufferToImageInfo = {};
-		copyBufferToImageInfo.sType = VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2;
-		copyBufferToImageInfo.pNext = nullptr;
-
-		copyBufferToImageInfo.srcBuffer = srcBuffer->mVkBuffer;
-		copyBufferToImageInfo.dstImage = dstTexture->mVkImage;
-		copyBufferToImageInfo.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		copyBufferToImageInfo.regionCount = 1;
-		copyBufferToImageInfo.pRegions = &bufferImageCopy;
+		const VkCopyBufferToImageInfo2 copyBufferToImageInfo = {
+			.sType = VK_STRUCTURE_TYPE_COPY_BUFFER_TO_IMAGE_INFO_2,
+			.srcBuffer = srcBuffer->mVkBuffer,
+			.dstImage = dstTexture->mVkImage,
+			.dstImageLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			.regionCount = 1,
+			.pRegions = &bufferImageCopy,
+		};
 
 		vkCmdCopyBufferToImage2(mVkCommandBuffer, &copyBufferToImageInfo);
 	}
@@ -192,6 +192,12 @@ namespace Turbo
 
 		vkCmdBindPipeline(mVkCommandBuffer, pipeline->mVkBindPoint, pipeline->mVkPipeline);
 		mCurrentPipeline = pipelineHandle;
+
+		/* Bind descriptor sets */
+		{
+			BindDescriptorSet(mGpu->mBindlessResources.mVkSet, 0);
+			BindDescriptorSet(mGpu->mRenderGraphResources.mSets[mGpu->mFrameInFlight], 1);
+		}
 	}
 
 	void CommandBuffer::BindIndexBuffer(THandle<Buffer> indexBuffer)
@@ -338,7 +344,7 @@ namespace Turbo
 	{
 		const Buffer* instanceDataBuffer = mGpu->AccessBuffer(buildTLASParams.mInstanceDataBuffer);
 		const Buffer* scratchBuffer = mGpu->AccessBuffer(buildTLASParams.mScratchBuffer);
-		const TLAS* tlas = mGpu->AccessTLAS(buildTLASParams.mTLAS);
+		const AccelerationStructure* tlas = mGpu->AccessAccelerationStructure(buildTLASParams.mTLAS);
 		TURBO_CHECK(instanceDataBuffer && scratchBuffer && tlas)
 
 		VkAccelerationStructureGeometryInstancesDataKHR instancesData = {};
@@ -442,28 +448,11 @@ namespace Turbo
 		mbRecording = false;
 	}
 
-	VkCommandBufferSubmitInfo CommandBuffer::CreateSubmitInfo() const
-	{
-		VkCommandBufferSubmitInfo result = {};
-		result.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO;
-		result.pNext = nullptr;
-		result.commandBuffer = mVkCommandBuffer;
-		result.deviceMask = 0;
-
-		return result;
-	}
-
 	void CommandBuffer::PushConstants(const void* pushConstants, u32 size)
 	{
 		const Pipeline* currentPipeline = mGpu->AccessPipeline(mCurrentPipeline);
 		TURBO_CHECK(currentPipeline)
 
-		VkShaderStageFlags stageFlagBits = VK_SHADER_STAGE_COMPUTE_BIT;
-		if (currentPipeline->mVkBindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
-		{
-			stageFlagBits = VK_SHADER_STAGE_ALL_GRAPHICS;
-		}
-
-		vkCmdPushConstants(mVkCommandBuffer, currentPipeline->mVkLayout, stageFlagBits, 0, size, pushConstants);
+		vkCmdPushConstants(mVkCommandBuffer, currentPipeline->mVkLayout, VK_SHADER_STAGE_ALL, 0, size, pushConstants);
 	}
 } // namespace Turbo

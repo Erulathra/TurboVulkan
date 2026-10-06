@@ -9,7 +9,7 @@
 #include "Graphics/Debug.h"
 #include "Graphics/GeometryBuffer.h"
 #include "Graphics/GPUDevice.h"
-#include "Graphics/FrameGraph/RenderGraphUtils.h"
+#include "Graphics/RenderGraph/RenderGraphUtils.h"
 #include "Layers/Event.h"
 #include "Layers/ImGUILayer.h"
 #include "Windows/EditorViewportWindow.h"
@@ -44,7 +44,6 @@ namespace Turbo
 	void Editor::Tick(Engine* engine, fp32 deltaTime)
 	{
    	EditorFreeCameraUtils::Tick(engine->mWorld, deltaTime);
-
 		mViewportWindow->Tick(engine, deltaTime);
 #if ENABLE_FULL_EDITOR
 		// mOutlinerWindow->Draw();
@@ -54,7 +53,7 @@ namespace Turbo
 
 	void Editor::CopyPresentTexture(Engine* engine, RenderGraph* renderGraph, FRGResourceHandle presentTexture)
 	{
-		const u32 bufferedFrameId = engine->mGPU->GetFrameInFlightId();
+		const u32 bufferedFrameId = engine->mGPU->mFrameInFlight;
 
 		std::vector<THandle<Texture>>& renderedTextures = mViewportWindow->mRenderedTextures;
 		if (bufferedFrameId < renderedTextures.size())
@@ -89,7 +88,7 @@ namespace Turbo
 		}
 		else if (event.mName == kRecompileShaders && event.mbDown)
 		{
-			event.mEngine->mGPU->RecompileShaders();
+			event.mEngine->mGPU->RecreatePipelines();
 			event.Handle();
 		}
 	}

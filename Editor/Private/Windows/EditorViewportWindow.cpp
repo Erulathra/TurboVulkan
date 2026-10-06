@@ -8,6 +8,7 @@
 #include "Windows/EditorGizmo.h"
 #include "World/Camera.h"
 #include "World/World.h"
+#include "Core/Utils/StringUtils.h"
 
 namespace Turbo
 {
@@ -54,7 +55,7 @@ namespace Turbo
 			ResizeViewport(engine, newContentSize);
 		}
 
-		const u32 frameInFlight = engine->mGPU->GetFrameInFlightId();
+		const u32 frameInFlight = engine->mGPU->mFrameInFlight;
 		if (frameInFlight < mRenderedTextures.size())
 		{
 			ImGui::Texture(engine->mGPU, engine->mImGuiLayer, mRenderedTextures[frameInFlight]);
@@ -72,7 +73,7 @@ namespace Turbo
 		mEditorViewportSize = newSize;
 
 		engine->mGPU->WaitIdle();
-		engine->mGPU->SetMainViewportSize(newSize);
+		engine->mGPU->mFramebufferSize = newSize;
 
 		World* world = engine->mWorld;
 		world->mRegistry.view<FCamera>().each([&](entt::entity entity, FCamera& camera)
@@ -89,15 +90,18 @@ namespace Turbo
 		mRenderedTextures.clear();
 
 		// Create new ones
-		const u32 numBufferedFrames = engine->mGPU->GetNumBufferedFrames();
+		const u32 numBufferedFrames = engine->mGPU->mFrameInFlight;
 		mRenderedTextures.reserve(numBufferedFrames);
 		for (u32 frameId = 0; frameId < numBufferedFrames; ++frameId)
 		{
-			TextureBuilder builder = {};
-			builder
-				.Init(vk::Format::eR8G8B8A8Unorm, ETextureType::Texture2D, ETextureFlags::Default)
-				.SetSize(glm::uint3(newSize, 1))
-				.SetName(FName(fmt::format("EditorViewport_{}", frameId)));
+		   char name[32];
+   		StringUtils::SPrintf(MakeStringView(name), "EditorViewport_%i", frameId);
+
+			TextureBuilder builder = TextureBuilder::Create2D(
+				newSize,
+				VK_FORMAT_R8G8B8A8_UNORM,
+				FName(name)
+			);
 
 			mRenderedTextures.push_back(engine->mGPU->CreateTexture(builder));
 		}

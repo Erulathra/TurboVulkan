@@ -7,6 +7,7 @@ namespace Turbo
 	class FCamera;
 	struct FMesh;
 	struct Texture;
+	struct Engine;
 
 	struct FSpawnedByLevelTag {};
 

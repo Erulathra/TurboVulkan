@@ -40,9 +40,6 @@
 #endif // GLM_TYPE_PTR
 #include "glm/gtc/round.hpp"
 
-// Magic enum
-#include "magic_enum/magic_enum.hpp"
-
 // EnTT
 #include "entt/entt.hpp"
 
@@ -66,5 +63,3 @@
 #include "Core/Math/Vector.h"
 
 #include "Core/StandardFormatters.h"
-
-#include "Core/Engine.h"

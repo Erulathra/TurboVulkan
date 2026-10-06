@@ -32,7 +32,6 @@ using CString = const char*;
 #define I64_MAX std::numeric_limits<i64>::max()
 #define U64_MAX std::numeric_limits<u64>::max()
 
-// NOTE(SS): Probably we would get rid of this
 #define INDEX_NONE (-1)
 
 // Deprecated

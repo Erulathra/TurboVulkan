@@ -120,12 +120,11 @@ namespace Turbo
 				return result;
 			}
 
-			VkShaderModuleCreateInfo createInfo = {};
-			createInfo.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-			createInfo.pNext = nullptr;
-
-			createInfo.pCode = static_cast<const u32*>(spirvCode->getBufferPointer());
-			createInfo.codeSize = spirvCode->getBufferSize();
+			const VkShaderModuleCreateInfo createInfo = {
+				.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+				.codeSize = spirvCode->getBufferSize(),
+				.pCode = (const u32*)spirvCode->getBufferPointer(),
+			};
 
 			CHECK_VULKAN(vkCreateShaderModule(device, &createInfo, nullptr, &result));
 		}

@@ -6,7 +6,6 @@ namespace Turbo {
 	{
 		return {
 		   .sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-			.pNext = nullptr,
 			.flags = flags,
 			.queueFamilyIndex = queueFamilyIndex,
 		};
@@ -16,7 +15,6 @@ namespace Turbo {
 	{
 		return {
 		   .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
-			.pNext = nullptr,
 			.commandPool = vkCommandPool,
 			.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
 			.commandBufferCount = 1,
@@ -27,7 +25,6 @@ namespace Turbo {
 	{
 		return {
    		.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
-   		.pNext = nullptr,
    		.flags = flags,
 		};
 	}
@@ -36,7 +33,6 @@ namespace Turbo {
 	{
 		return {
    		.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-   		.pNext = nullptr,
    		.flags = flags,
 		};
 	}
@@ -54,9 +50,10 @@ namespace Turbo {
 	{
 		return {
 			.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
-			.pNext = nullptr,
 			.semaphore = signalSemaphore,
+			.value = 1,
 			.stageMask = stageMask,
+			.deviceIndex = 0,
 		};
 	}
 
@@ -64,24 +61,20 @@ namespace Turbo {
 	{
 		return {
    		.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO,
-   		.pNext = nullptr,
-   		.deviceMask = 0,
+   		.commandBuffer = commandBuffer,
+     		.deviceMask = 0,
 		};
 	}
 
 	VkSubmitInfo2 VkInit::SubmitInfo(const VkCommandBufferSubmitInfo& commandBuffer, const VkSemaphoreSubmitInfo* signalSemaphore, const VkSemaphoreSubmitInfo* waitSemaphore)
 	{
-	   const u32 signalSemaphoreCount = signalSemaphore ? 1 : 0;
-	   const u32 waitSemaphoreCount = waitSemaphore ? 1 : 0;
-
 		return {
 			.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
-			.pNext = nullptr,
-			.waitSemaphoreInfoCount = waitSemaphoreCount,
+			.waitSemaphoreInfoCount = waitSemaphore == nullptr ? 0u : 1u,
 			.pWaitSemaphoreInfos = waitSemaphore,
-			.commandBufferInfoCount = 0,
+			.commandBufferInfoCount = 1,
 			.pCommandBufferInfos = &commandBuffer,
-			.signalSemaphoreInfoCount = signalSemaphoreCount,
+			.signalSemaphoreInfoCount = signalSemaphore == nullptr ? 0u : 1u,
 			.pSignalSemaphoreInfos = signalSemaphore,
 		};
 	}

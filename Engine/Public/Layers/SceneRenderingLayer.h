@@ -2,8 +2,7 @@
 
 #include "CommonTypeDefs.h"
 #include "Core/DataStructures/Handle.h"
-#include "Graphics/FrameGraph/RenderGraph.h"
-#include "Graphics/FrameGraph/RenderGraphHelpers.h"
+#include "Graphics/RenderGraph/RenderGraphHelpers.h"
 #include "Graphics/GPUDevice.h"
 #include "Graphics/Resources.h"
 #include "World/Camera.h"
@@ -36,7 +35,7 @@ namespace Turbo
 	struct SceneView
 	{
 		// Those pointers are valid only during this frame
-		FViewData* mViewData = nullptr;
+		ViewData* mViewData = nullptr;
 		SceneData* mSceneData = nullptr;
 		FLight* mLights = nullptr; // There is mNumLights in mSceneData;
 
@@ -45,7 +44,7 @@ namespace Turbo
 		FRGResourceHandle mLightsBufferHandle = {};
 
 		// Ray-tracing
-		THandle<TLAS> mTLAS = {};
+		THandle<AccelerationStructure> mTLAS = {};
 		FRGResourceHandle mTLASStorageBufferHandle = {};
 	};
 
@@ -71,7 +70,7 @@ namespace Turbo
 		void RenderScene(Engine* engine, SceneView* SceneView);
 		void RenderPostProcess(Engine* engine, SceneView* SceneView);
 
-		static void UpdateViewData(Engine* engine, FViewData& viewData);
+		static void UpdateViewData(Engine* engine, ViewData& viewData);
 		static void CreateIndirectRenderBuffers(Engine* engine, SceneView* sceneView, std::vector<DrawIndirectBucket>& outBuckets);
 		static void CreateSceneTLAS(Engine* engine, SceneView* sceneView);
 	};

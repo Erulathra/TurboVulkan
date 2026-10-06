@@ -9,7 +9,6 @@ namespace Turbo
 	struct AccelerationStructure;
 	struct Buffer;
 	struct FMaterial;
-	struct BLAS;
 
 	struct FBounds
 	{
@@ -29,7 +28,7 @@ namespace Turbo
 		THandle<Buffer> mUVBuffer = {};
 		THandle<Buffer> mColorBuffer = {};
 
-		THandle<BLAS> mBlas = {};
+		THandle<AccelerationStructure> mBlas = {};
 
 		FBounds mBounds;
 

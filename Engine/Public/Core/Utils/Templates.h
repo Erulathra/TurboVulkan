@@ -1,6 +1,7 @@
 #pragma once
 
 #include <type_traits>
+
 namespace Turbo
 {
 	/* I would not gona lie. I was inspired by UE code here. */

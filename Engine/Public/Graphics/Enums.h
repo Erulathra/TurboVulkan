@@ -2,149 +2,156 @@
 
 namespace Turbo
 {
-   namespace EBufferFlags
+	enum class EResourceType : u8
+	{
+		Texture,
+		RWTexture,
+		Sampler,
+		TLAS,
+	};
+
+   enum struct EBufferFlags : u8
    {
-	   enum Type : u8
+	   None                         = 0,
+
+	   UniformBuffer                = 1 << 0,
+	   StorageBuffer                = 1 << 1,
+	   IndexBuffer                  = 1 << 2,
+	   IndirectBuffer               = 1 << 3,
+
+	   CreateMapped                 = 1 << 4,
+
+	   TransferSrc                  = 1 << 5,
+
+	   AccelerationStructureStorage = 1 << 6,
+	   AccelerationStructureInput   = 1 << 7,
+   };
+   DEFINE_ENUM_OPERATORS(EBufferFlags)
+
+   enum struct ETextureType : u8
+   {
+	   Texture1D,
+	   Texture2D,
+	   Texture3D,
+   };
+
+   enum struct ETextureFlags : u8
+   {
+	   None = 0,
+
+	   SampledImage = 1 << 1,
+	   StorageImage = 1 << 2,
+	   RenderTarget = 1 << 3,
+
+	   Default = StorageImage
+   };
+   DEFINE_ENUM_OPERATORS(ETextureFlags)
+
+   enum struct EQueueType : u8
+   {
+	   Graphics,
+	   Compute,
+	   CopyTransfer,
+   };
+
+   enum struct EFilter : u8
+   {
+	   Nearest,
+	   Linear,
+	   Cubic,
+   };
+
+   enum struct ESamplerAddressMode : u8
+   {
+	   Repeat,
+	   MirroredRepeat,
+	   ClampToEdge,
+	   ClampToBorder,
+	   MirrorClampToEdge,
+   };
+
+   enum struct EMipFilter : u8
+   {
+	   Nearest,
+	   Linear,
+   };
+
+   enum struct EClearColor : u8
+   {
+	   TransparentBlack, // {0, 0, 0, 0}
+	   OpaqueBlack,		 // {0, 0, 0, 1}
+	   TransparentWhite, // {1, 1, 1, 0}
+	   OpaqueWhite,		 // {1, 1, 1, 1}
+
+	   Zero = OpaqueBlack,
+	   One = OpaqueWhite
+   };
+
+   enum struct ELoadOp : u8
+   {
+	   Load,
+	   Clear,
+	   DontCare
+   };
+
+   enum struct EStoreOp : u8
+   {
+	   Store,
+	   DontCare
+   };
+
+   enum struct EResolveMode : u8
+   {
+	   None,
+	   SampleZero,
+	   Average,
+	   Min,
+	   Max
+   };
+
+   enum struct ETextureLayout
+   {
+	   Undefined,
+	   General,
+	   ReadOnly,
+
+	   ColorAttachment,
+	   DepthStencilAttachment,
+
+	   TransferSrc,
+	   TransferDst,
+
+	   PresentSrc
+   };
+
+   enum struct EResourceAccess
+   {
+	   Read,
+	   ReadWrite,
+
+	   HostWrite,
+   };
+
+   enum struct EAccelerationStructureType
+   {
+	   BLAS,
+	   TLAS
+   };
+
+   constexpr VkBool32 ToVkBool(bool value) { return value ? VK_TRUE : VK_FALSE; }
+
+   constexpr VkImageType ToVkImageType(ETextureType type)
+   {
+	   switch (type)
 	   {
-		   None                         = 0,
-
-		   UniformBuffer                = 1 << 0,
-		   StorageBuffer                = 1 << 1,
-		   IndexBuffer                  = 1 << 2,
-		   IndirectBuffer               = 1 << 3,
-
-		   CreateMapped                 = 1 << 4,
-
-		   TransferSrc                  = 1 << 5,
-
-		   AccelerationStructureStorage = 1 << 6,
-		   AccelerationStructureInput   = 1 << 7,
-	   };
-   }
-
-	enum class ETextureType : u8
-	{
-		Texture1D,
-		Texture2D,
-		Texture3D,
-	};
-
-	namespace ETextureFlags
-	{
-   	enum Type : u8
-   	{
-   		None                = 0,
-
-   		SampledImage        = 1 << 1,
-   		StorageImage        = 1 << 2,
-   		RenderTarget        = 1 << 3,
-
-         Default             = StorageImage
-   	};
-	}
-
-	enum class EQueueType : u8
-	{
-		Graphics,
-		Compute,
-		CopyTransfer,
-	};
-
-	enum class EFilter : u8
-	{
-		Nearest,
-		Linear,
-		Cubic,
-	};
-
-	enum class ESamplerAddressMode : u8
-	{
-		Repeat,
-		MirroredRepeat,
-		ClampToEdge,
-		ClampToBorder,
-		MirrorClampToEdge,
-	};
-
-	enum class EMipFilter : u8
-	{
-		Nearest,
-		Linear,
-	};
-
-	enum class EClearColor : u8
-	{
-		TransparentBlack,    // {0, 0, 0, 0}
-		OpaqueBlack,	      // {0, 0, 0, 1}
-		TransparentWhite,    // {1, 1, 1, 0}
-		OpaqueWhite,	      // {1, 1, 1, 1}
-
-		Zero = OpaqueBlack,
-		One  = OpaqueWhite
-	};
-
-	enum class ELoadOp : u8
-	{
-		Load,
-		Clear,
-		DontCare
-	};
-
-	enum class EStoreOp : u8
-	{
-		Store,
-		DontCare
-	};
-
-	enum class EResolveMode : u8
-	{
-		None,
-		SampleZero,
-		Average,
-		Min,
-		Max
-	};
-
-	enum class ETextureLayout
-	{
-		Undefined,
-		General,
-		ReadOnly,
-
-		ColorAttachment,
-		DepthStencilAttachment,
-
-		TransferSrc,
-		TransferDst,
-
-		PresentSrc
-	};
-
-	enum class EResourceAccess
-	{
-		Read,
-		ReadWrite,
-
-		HostWrite,
-	};
-
-	constexpr VkBool32 ToVkBool(bool value)
-	{
-	   return value ? VK_TRUE : VK_FALSE;
-	}
-
-	constexpr VkImageType ToVkImageType(ETextureType type)
-	{
-		switch (type)
-		{
-		case ETextureType::Texture1D:
-   		return VK_IMAGE_TYPE_1D;
-		case ETextureType::Texture2D:
-			return VK_IMAGE_TYPE_2D;
-		case ETextureType::Texture3D:
-			return VK_IMAGE_TYPE_3D;
-	   InvalidDefaultCase;
-		}
+	   case ETextureType::Texture1D:
+		   return VK_IMAGE_TYPE_1D;
+	   case ETextureType::Texture2D:
+		   return VK_IMAGE_TYPE_2D;
+	   case ETextureType::Texture3D:
+		   return VK_IMAGE_TYPE_3D;
+		   InvalidDefaultCase;
+	   }
 	}
 
 	constexpr VkImageViewType ToVkImageViewType(ETextureType type)
@@ -251,6 +258,8 @@ namespace Turbo
 			break;
 		InvalidDefaultCase;
 		}
+
+		return result;
 	}
 
 	constexpr VkClearValue ToVkDepthClearValue(EClearColor clearColor)
@@ -267,6 +276,8 @@ namespace Turbo
    		break;
 		InvalidDefaultCase;
 		}
+
+		return result;
 	}
 
 	constexpr VkResolveModeFlagBits ToVkResolveMode(EResolveMode mode)
@@ -284,6 +295,8 @@ namespace Turbo
    		return VK_RESOLVE_MODE_MAX_BIT;
 		InvalidDefaultCase;
 		}
+
+		return VK_RESOLVE_MODE_NONE;
 	}
 
 	constexpr VkImageLayout ToVkImageLayout(ETextureLayout layout)
@@ -308,6 +321,8 @@ namespace Turbo
 			return VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 		InvalidDefaultCase;
 		}
+
+		return VK_IMAGE_LAYOUT_UNDEFINED;
 	}
 
 	constexpr ETextureLayout FromVkImageLayout(VkImageLayout layout)
@@ -332,5 +347,40 @@ namespace Turbo
 			return ETextureLayout::PresentSrc;
 		InvalidDefaultCase;
 		}
+
+		return ETextureLayout::Undefined;
+	}
+
+	/* ToStrings */
+	constexpr LiteralString ToString(EAccelerationStructureType type)
+	{
+		switch (type)
+		{
+		case EAccelerationStructureType::BLAS:
+			return "BLAS";
+		case EAccelerationStructureType::TLAS:
+			return "TLAS";
+			InvalidDefaultCase;
+		}
+
+		return "Invalid";
+	}
+
+	constexpr LiteralString ToString(VkPresentModeKHR mode)
+	{
+		switch (mode)
+		{
+		case VK_PRESENT_MODE_IMMEDIATE_KHR:
+			return "Immediate";
+		case VK_PRESENT_MODE_MAILBOX_KHR:
+			return "Mailbox";
+		case VK_PRESENT_MODE_FIFO_KHR:
+			return "FIFO";
+		case VK_PRESENT_MODE_FIFO_RELAXED_KHR:
+			return "FIFO Relaxed";
+		InvalidDefaultCase;
+		}
+
+		return "Invalid";
 	}
 }

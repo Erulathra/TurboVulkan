@@ -110,7 +110,7 @@ namespace Turbo
 		u16 mDepth = 1;
 
 		VkFormat mFormat = VK_FORMAT_UNDEFINED;
-		ETextureFlags::Type mFlags = ETextureFlags::None;
+		ETextureFlags mFlags = ETextureFlags::None;
 
 		/* If valid, the texture is external */
 		THandle<Texture> mExternalTextureHandle = {};
@@ -127,7 +127,7 @@ namespace Turbo
 	struct FRGBufferInfo
 	{
 		DeviceSize mSize = 0;
-		EBufferFlags::Type mBufferFlags = EBufferFlags::None;
+		EBufferFlags mBufferFlags = EBufferFlags::None;
 
 		/* If valid, the buffer is external */
 		THandle<Buffer> mExternalBufferHandle = {};
@@ -184,7 +184,7 @@ namespace Turbo
 	{
 		void* mData = nullptr;
 		DeviceSize mSize = 0;
-		EBufferFlags::Type mBufferFlags = EBufferFlags::None;
+		EBufferFlags mBufferFlags = EBufferFlags::None;
 		FName mName = {};
 	};
 

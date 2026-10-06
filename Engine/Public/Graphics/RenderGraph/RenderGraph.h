@@ -5,9 +5,8 @@
 #include "Core/DataStructures/Handle.h"
 #include "Core/Delegate.h"
 #include "Core/Allocators/ArenaAllocator.h"
-#include "Core/Memory.h"
 #include "Graphics/GraphicsCore.h"
-#include "Graphics/FrameGraph/RenderGraphHelpers.h"
+#include "Graphics/RenderGraph/RenderGraphHelpers.h"
 #include "Graphics/Resources.h"
 
 DECLARE_LOG_CATEGORY(LogRenderGraph, Info, Display)
@@ -21,7 +20,7 @@ namespace Turbo
 	struct RenderGraph;
 	struct Texture;
 
-	DECLARE_DELEGATE(FRGExecutePassDelegate, GPUDevice* /*gpu*/, CommandBuffer& /*cmd*/, FRenderResources& /*resources*/);
+	DECLARE_DELEGATE(FRGExecutePassDelegate, GPUDevice* /*gpu*/, CommandBuffer* /*cmd*/, FRenderResources& /*resources*/);
 
 	struct FRGPassInfo
 	{
@@ -77,7 +76,6 @@ namespace Turbo
 
 	struct FRenderResources
 	{
-      VkDescriptorSet mDescriptorSet = {};
       std::vector<THandle<Texture>> mTextures;
       std::vector<THandle<Buffer>> mBuffers;
 
@@ -158,16 +156,10 @@ namespace Turbo
 		void CompileBufferSynchronization();
 
 		/* Execution */
-		void Execute(GPUDevice* gpu, CommandBuffer& cmd);
+		void Execute(GPUDevice* gpu, CommandBuffer* cmd);
 		void Reset();
 
 		/* Stack allocation Interface */
-		void* Allocate(SizeType numBytes) { return Memory::Allocate(&mAllocator, numBytes); }
-
-		template <typename PODType>
-		PODType* AllocatePOD() { return Memory::Allocate<PODType>(&mAllocator); }
-
-		template <typename PODType>
-		PODType* AllocatePOD(SizeType num) { return Memory::Allocate<PODType>(&mAllocator, num); }
+		void* Allocate(SizeType numBytes) { return mAllocator.Allocate(numBytes); }
 	};
 } // Turbo
